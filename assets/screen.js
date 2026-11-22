@@ -1,5 +1,5 @@
 import { Store, ls, esc, okTopic, now, addDays, toMin, clock, fmtT, weekday, dayMonth, fullDate, hijri, dayLabel,
-  durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, quoteOf } from './common.js';
+  durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, quoteOf, themeNow } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -9,7 +9,9 @@ const ICON = {
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>',
   tasks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/></svg>',
   cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+  back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
 };
+const ROTATE = 30e3; // each page stays 30 seconds
 
 /* ---------- fit the 1920×1080 board to any screen ---------- */
 function fit() {
@@ -38,6 +40,10 @@ function tick() {
   $('gdate').textContent = fullDate(n.date);
   $('hdate').textContent = hijri(n.date);
   if (n.min !== lastMin || n.sec % 20 === 0) { lastMin = n.min; draw(); }
+  if (store) {
+    if (eomOpen) { if (Date.now() >= eomUntil) closeEom(); }
+    else if (Date.now() >= nextSwitch) setView(view === 'tasks' ? 'sched' : 'tasks', true);
+  }
   // fresh page once a night so updates to the screen itself arrive
   if (n.h === 4 && n.m === 0 && performance.now() > 120e3) location.reload();
 }
@@ -56,30 +62,146 @@ const timeBig = (t) => { const c = clock(t); return `<bdi class="hm">${c.hm}</bd
 
 /* ---------- two pages on one screen: the schedule and the tasks board ---------- */
 let view = new URLSearchParams(location.hash.slice(1)).get('v') === 'tasks' ? 'tasks' : 'sched';
-function setView(v) {
+let nextSwitch = 0;
+function setView(v, anim) {
   view = v;
+  nextSwitch = Date.now() + ROTATE;
   const p = new URLSearchParams(location.hash.slice(1));
   if (v === 'tasks') p.set('v', 'tasks'); else p.delete('v');
   history.replaceState(null, '', location.pathname + location.search + (p.toString() ? '#' + p : '')); // survives a reload
   $('vSched').hidden = v !== 'sched';
   $('vTasks').hidden = v !== 'tasks';
   $('what').textContent = v === 'tasks' ? 'آخر المهام' : 'جدول الفريق';
-  $('switch').innerHTML = v === 'tasks' ? `${ICON.cal}الجدول من هنا` : `${ICON.tasks}المهام من هنا`;
+  // the pill fills up over the 30 seconds, then the other page comes in
+  $('switch').innerHTML = `<i class="prog" style="--secs:${ROTATE / 1000}s"></i>` + (v === 'tasks' ? `${ICON.cal}<span>الجدول من هنا</span>` : `${ICON.tasks}<span>المهام من هنا</span>`);
+  if (anim) { const el = $(v === 'tasks' ? 'vTasks' : 'vSched'); el.classList.remove('in'); void el.offsetWidth; el.classList.add('in'); }
   draw();
 }
-$('switch').addEventListener('click', () => setView(view === 'tasks' ? 'sched' : 'tasks'));
-function draw() { if (!store) return; showEom(); showQuote(); (view === 'tasks' ? renderTasks : render)(); }
+$('switch').addEventListener('click', () => setView(view === 'tasks' ? 'sched' : 'tasks', true));
+function draw() {
+  applyTheme();
+  if (!store) return;
+  showEom(); showQuote(); showEomPage();
+  (view === 'tasks' ? renderTasks : render)();
+}
+
+/* ---------- داكن / عادي, chosen in the panel ---------- */
+let themeShown;
+function applyTheme() {
+  const th = themeNow(store);
+  if (th === themeShown) return;
+  themeShown = th;
+  document.documentElement.dataset.theme = th;
+  document.querySelector('meta[name=theme-color]').content = th === 'light' ? '#F2ECFA' : '#0B0320';
+  lines.color(th);
+}
+
+/* ---------- the brand lines in the background, always slowly moving ---------- */
+const lines = (() => {
+  const cv = $('bg'), g = cv.getContext && cv.getContext('2d');
+  const W = 1920, H = 1080;
+  let k = 0, rgb = '198,160,255', amp = 1, last = -1e9;
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // two ribbons of thin lines; each ribbon twists (lines fan out and close up) as it drifts
+  const RIBBONS = [
+    { n: 18, y: 720, a1: 110, a2: 50, spread: 200, alpha: 1 },
+    { n: 10, y: 250, a1: 80, a2: 34, spread: 120, alpha: .55 },
+  ];
+  function size() {
+    const s = Math.min(innerWidth / W, innerHeight / H) * (devicePixelRatio || 1);
+    const nk = Math.max(.6, Math.min(1.5, s));
+    if (Math.abs(nk - k) > .01) { k = nk; cv.width = Math.round(W * k); cv.height = Math.round(H * k); }
+  }
+  function paint(t) {
+    g.setTransform(k, 0, 0, k, 0, 0);
+    g.clearRect(0, 0, W, H);
+    g.lineWidth = 1.6;
+    g.lineJoin = 'round';
+    RIBBONS.forEach((r, ri) => {
+      const ph = ri * 2.1;
+      for (let i = 0; i < r.n; i++) {
+        const f = i / (r.n - 1);
+        g.strokeStyle = `rgba(${rgb},${((0.05 + 0.15 * f) * r.alpha * amp).toFixed(3)})`;
+        g.beginPath();
+        for (let x = -60; x <= W + 60; x += 20) {
+          const c = r.y + r.a1 * Math.sin(x * 0.0021 + t * 0.2 + ph) + r.a2 * Math.sin(x * 0.0057 - t * 0.27 + 1.3 + ph);
+          const spread = r.spread * Math.sin(x * 0.0016 - t * 0.15 + 0.6 + ph) + 40;
+          const y = c + (f - 0.5) * spread + 12 * Math.sin(x * 0.011 + t * 0.5 + f * 3);
+          if (x === -60) g.moveTo(x, y); else g.lineTo(x, y);
+        }
+        g.stroke();
+      }
+    });
+  }
+  function frame(ts) {
+    requestAnimationFrame(frame);
+    if (document.hidden || ts - last < 33) return; // ~30 fps is plenty for slow lines
+    last = ts;
+    paint(ts / 1000);
+  }
+  if (g) { size(); addEventListener('resize', () => { size(); if (still) paint(0); }); if (still) paint(0); else requestAnimationFrame(frame); }
+  return { color(th) { rgb = th === 'light' ? '76,1,146' : '198,160,255'; amp = th === 'light' ? .8 : 1; if (g && still) paint(0); } };
+})();
+
+/* ---------- employee of the month: a full page when the photo is clicked ---------- */
+let eomOpen = false, eomUntil = 0, eomPageKey;
+function openEom() {
+  if (!store || eomOpen) return;
+  eomOpen = true;
+  eomUntil = Date.now() + ROTATE;
+  eomPageKey = null;
+  stage.classList.add('eom-on');
+  $('eomPage').hidden = false;
+  $('eomBack').innerHTML = `<i class="prog" style="--secs:${ROTATE / 1000}s"></i>${ICON.back}<span>رجوع</span>`;
+  showEomPage();
+}
+function closeEom() {
+  if (!eomOpen) return;
+  eomOpen = false;
+  stage.classList.remove('eom-on');
+  $('eomPage').hidden = true;
+  setView(view, true);
+}
+$('eomBtn').addEventListener('click', openEom);
+$('eomBtn').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') openEom(); });
+$('eomBack').addEventListener('click', closeEom);
+addEventListener('keydown', (e) => { if (e.key === 'Escape') closeEom(); });
+
+function showEomPage() {
+  if (!eomOpen) return;
+  const src = eomPhoto(store), t = eomText(store) || {};
+  const key = [src ? src.length + src.slice(-32) : '', t.nm, t.msg].join('|');
+  if (key === eomPageKey) return;
+  eomPageKey = key;
+  $('eomBig').hidden = !src;
+  $('eomBigMark').hidden = !!src;
+  if (src) $('eomBig').src = src;
+  const nm = $('eomName'), msg = $('eomMsg');
+  nm.textContent = t.nm || 'الاسم وكلمة التحفيز تنضاف من لوحة التحكم';
+  nm.classList.toggle('empty', !t.nm);
+  msg.textContent = t.msg || '';
+  msg.hidden = !t.msg;
+  document.querySelector('.eomp-rule').hidden = !t.msg;
+  // big name, smaller only if it has to be; then the message
+  const box = document.querySelector('.eomp-in'), tx = $('eomTx');
+  const over = () => tx.scrollHeight > box.clientHeight + 1 || nm.scrollHeight > nm.clientHeight + 2 || msg.scrollHeight > msg.clientHeight + 2;
+  let a = t.nm ? 150 : 40, b = 46;
+  const set = () => { nm.style.fontSize = a + 'px'; msg.style.fontSize = b + 'px'; };
+  set();
+  while (over() && t.nm && a > 96) { a -= 6; set(); }
+  while (over() && b > 30) { b -= 2; set(); }
+}
 
 let quoteShown;
 function showQuote() {
   const q = quoteOf(store);
-  const key = q ? q.q + '|' + (q.by || '') : '';
+  const key = q.q + '|' + (q.by || '');
   if (key === quoteShown) return;
+  const first = quoteShown === undefined;
   quoteShown = key;
-  $('quote').hidden = !q;
-  if (!q) return;
   const p = $('qt');
   p.textContent = '«' + q.q + '»';
+  if (!first) { p.classList.remove('in'); void p.offsetWidth; p.classList.add('in'); }
   if (q.by) { const by = document.createElement('span'); by.className = 'by'; by.textContent = '  — ' + q.by; p.append(' ', by); }
   // longer sayings get a smaller size so they still fit in two lines
   let size = 29;
@@ -274,13 +396,16 @@ function setTicker(text) {
 
 function setStatus(on) {
   const el = $('status');
+  // nothing in the corner while connected; only say so when the internet drops
   el.classList.toggle('off', on === false);
-  el.textContent = on === false ? 'بدون اتصال · يعرض آخر نسخة وصلت' : 'مباشر';
+  el.hidden = on !== false;
+  el.textContent = on === false ? 'بدون اتصال · يعرض آخر نسخة وصلت' : '';
 }
 
 /* ---------- pairing a new TV with a short code ---------- */
 function startPairing() {
   $('pair').hidden = false;
+  stage.classList.add('pairing');
   let stop = null;
   const fresh = () => {
     if (stop) stop();
@@ -307,8 +432,9 @@ addEventListener('hashchange', () => location.reload());
 
 /* ---------- go ---------- */
 const topic = readTopic();
-document.fonts?.ready.then(draw);
-document.fonts?.addEventListener?.('loadingdone', draw);
+const redraw = () => { quoteShown = eomPageKey = undefined; draw(); };
+document.fonts?.ready.then(redraw);
+document.fonts?.addEventListener?.('loadingdone', redraw);
 if (!topic) {
   startPairing();
 } else {

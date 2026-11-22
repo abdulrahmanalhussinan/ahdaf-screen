@@ -3,6 +3,8 @@
 // private key, so only it can publish; the screen only verifies and shows. ntfy keeps a message
 // about 12 hours, so whoever is open re-publishes the same signed message before it runs out.
 
+import { QUOTES, QUOTES_START } from './quotes.js';
+
 export const TZ = 'Asia/Riyadh';
 export const NTFY = 'https://ntfy.sh';
 export const PAIR = 'ahdafscr-pair-';
@@ -79,9 +81,9 @@ export async function makeSigner(d) {
 
 /* ---------- time (always Riyadh time, whatever the device says) ---------- */
 const partsFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-export function now() {
+export function now(at) {
   const p = {};
-  for (const x of partsFmt.formatToParts(new Date())) p[x.type] = x.value;
+  for (const x of partsFmt.formatToParts(at == null ? new Date() : new Date(at))) p[x.type] = x.value;
   const h = +p.hour % 24, m = +p.minute;
   return { date: `${p.year}-${p.month}-${p.day}`, min: h * 60 + m, sec: +p.second, h, m };
 }
@@ -119,12 +121,16 @@ export const byTime = (a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : (toMin(a.t) ??
 
 /* ---------- items ---------- */
 const S = (v, n) => v === undefined || (typeof v === 'string' && v.length <= n);
+export const MAXP = 12; // photo pieces
+export const THEMES = ['dark', 'light', 'auto'];
 function valid(it) {
   if (!it || typeof it.id !== 'string' || it.id.length > 40 || typeof it.v !== 'number') return false;
-  if (it.x === 'eom') return it.id === 'eom' && (!!it.del || (typeof it.k === 'string' && it.k.length <= 24 && Number.isInteger(it.n) && it.n >= 1 && it.n <= 8 && /^image\/(webp|jpeg|png)$/.test(it.mt)));
-  if (it.x === 'eomc') return /^eom-\d$/.test(it.id) && Number.isInteger(it.i) && it.i >= 0 && it.i < 8 && typeof it.of === 'string' && it.of.length <= 24
+  if (it.x === 'eom') return it.id === 'eom' && (!!it.del || (typeof it.k === 'string' && it.k.length <= 24 && Number.isInteger(it.n) && it.n >= 1 && it.n <= MAXP && /^image\/(webp|jpeg|png)$/.test(it.mt)));
+  if (it.x === 'eomc') return /^eom-\d\d?$/.test(it.id) && Number.isInteger(it.i) && it.i >= 0 && it.i < MAXP && typeof it.of === 'string' && it.of.length <= 24
     && typeof it.b === 'string' && it.b.length <= 3000 && /^[A-Za-z0-9+/=]*$/.test(it.b);
   if (it.x === 'quote') return it.id === 'quote' && (!!it.del || (typeof it.q === 'string' && it.q.length >= 1 && it.q.length <= 200 && S(it.by, 60)));
+  if (it.x === 'eomt') return it.id === 'eomt' && (!!it.del || (S(it.nm, 40) && S(it.msg, 300) && !!(it.nm || it.msg)));
+  if (it.x === 'cfg') return it.id === 'cfg' && THEMES.includes(it.th);
   if (it.x && !isTask(it)) return false;
   if (isTask(it)) return typeof it.dep === 'string' && it.dep.length <= 20 && S(it.dn, 40) && typeof it.ti === 'string' && S(it.ti, 200)
     && typeof it.p === 'number' && it.p >= 0 && it.p <= 100 && S(it.w, 160);
@@ -133,7 +139,8 @@ function valid(it) {
 }
 // Still worth holding on to locally?
 function keep(it, today) {
-  if (it.x === 'eom' || it.x === 'eomc' || it.x === 'quote') return true;
+  if (it.x === 'eom' || it.x === 'eomc' || it.x === 'eomt' || it.x === 'cfg') return true;
+  if (it.x === 'quote') return now(it.v).date >= addDays(today, -1); // a written quote is for its own day
   if (isTask(it)) {
     const age = Date.now() - it.v;
     if (it.del) return age < 30 * DAY; // remember deletions so an old phone can't bring a task back
@@ -143,8 +150,8 @@ function keep(it, today) {
 }
 // Still worth keeping alive on ntfy?
 function refresh(it, today) {
-  if (it.x === 'quote') return true;
-  if (it.x === 'eom' || it.x === 'eomc') return true; // pieces of an older photo are skipped in keepalive
+  if (it.x === 'quote') return now(it.v).date >= today;
+  if (it.x === 'eom' || it.x === 'eomc' || it.x === 'eomt' || it.x === 'cfg') return true; // pieces of an older photo are skipped in keepalive
   if (isTask(it)) return it.del ? Date.now() - it.v < 14 * DAY : keep(it, today);
   return it.d >= today;
 }
@@ -266,9 +273,32 @@ export class Store {
   }
 }
 
-export function quoteOf(store) {
+// Today's quote: the one written in the panel today, otherwise the next one from the list.
+export function writtenQuote(store) {
   const e = store.map.get('quote');
+  return e && !e.it.del && now(e.it.v).date === now().date ? e.it : null;
+}
+export function autoQuote(date = now().date) {
+  const n = Math.round((D(date) - D(QUOTES_START)) / DAY);
+  return { ...QUOTES[((n % QUOTES.length) + QUOTES.length) % QUOTES.length], auto: true };
+}
+export const quoteOf = (store) => writtenQuote(store) || autoQuote();
+
+export function eomText(store) {
+  const e = store.map.get('eomt');
   return e && !e.it.del ? e.it : null;
+}
+
+// Screen look: داكن / عادي / تلقائي (عادي from 6 in the morning to 6 in the evening)
+export function themeSetting(store) {
+  const e = store && store.map.get('cfg');
+  return e ? e.it.th : 'dark';
+}
+export function themeNow(store) {
+  const th = themeSetting(store);
+  if (th !== 'auto') return th;
+  const h = now().h;
+  return h >= 6 && h < 18 ? 'light' : 'dark';
 }
 
 // The employee-of-the-month photo travels as a few signed pieces; null until all of them are here.

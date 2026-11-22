@@ -13,13 +13,14 @@
 </head>
 <body>
 <div id="stage">
+  <canvas id="bg"></canvas>
   <header class="top">
     <div class="brand">
-      <div class="eom"><div class="ph"><img id="eomImg" alt="موظف الشهر" hidden><img class="mk" id="eomMark" src="assets/mark-white.svg" alt=""></div><span>موظف الشهر</span></div>
+      <div class="eom" id="eomBtn" role="button" tabindex="0" title="صفحة موظف الشهر"><div class="ph"><img id="eomImg" alt="موظف الشهر" hidden><img class="mk" id="eomMark" src="assets/mark-white.svg" alt=""></div><span>موظف الشهر</span></div>
       <span class="sep"></span>
-      <img class="logo" src="assets/logo-white.svg" alt="أهداف"><span class="sep"></span><span class="what" id="what">جدول الفريق</span>
+      <img class="logo on-dark" src="assets/logo-white.svg" alt="أهداف"><img class="logo on-light" src="assets/logo.svg" alt="أهداف"><span class="sep"></span><span class="what" id="what">جدول الفريق</span>
     </div>
-    <div class="quote" id="quote" hidden>
+    <div class="quote" id="quote">
       <span class="ql">مقولة اليوم</span>
       <p id="qt"></p>
     </div>
@@ -46,12 +47,27 @@
   </div>
 
   <button class="switch" id="switch" type="button"></button>
-  <div class="status" id="status">جاري الاتصال…</div>
+  <div class="status" id="status" hidden></div>
   <div class="hint" id="hint">اضغط في أي مكان لملء الشاشة</div>
+
+  <section id="eomPage" hidden>
+    <img class="eomp-mark on-dark" src="assets/mark-white.svg" alt=""><img class="eomp-mark on-light" src="assets/mark.svg" alt="">
+    <div class="eomp-top"><img class="logo on-dark" src="assets/logo-white.svg" alt="أهداف"><img class="logo on-light" src="assets/logo.svg" alt="أهداف"></div>
+    <div class="eomp-in">
+      <div class="eomp-ph"><img id="eomBig" alt="" hidden><img class="mk" id="eomBigMark" src="assets/mark-white.svg" alt=""></div>
+      <div class="eomp-tx" id="eomTx">
+        <div class="eomp-k">موظف الشهر</div>
+        <h1 id="eomName"></h1>
+        <div class="eomp-rule"></div>
+        <p id="eomMsg"></p>
+      </div>
+    </div>
+    <button class="switch" id="eomBack" type="button"></button>
+  </section>
 
   <div id="pair" hidden>
     <div>
-      <img class="logo" src="assets/logo-white.svg" alt="أهداف">
+      <img class="logo on-dark" src="assets/logo-white.svg" alt="أهداف"><img class="logo on-light" src="assets/logo.svg" alt="أهداف">
       <h1>ربط الشاشة</h1>
       <p>من جوال المسؤول عن الشاشة:</p>
       <div class="code" id="pcode"></div>

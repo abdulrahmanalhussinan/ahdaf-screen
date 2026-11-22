@@ -33,12 +33,12 @@
     <div class="f"><label>القسم</label><div class="chips" id="deps"></div>
       <input id="dn" class="in" placeholder="اكتب اسم القسم" maxlength="40" hidden></div>
     <div class="f"><label for="tti">المهمة</label>
-      <input id="tti" class="in big" placeholder="مثلاً: تجهيز عرض العميل" maxlength="200" autocomplete="off"></div>
+      <input id="tti" class="in big" placeholder="مثلًا: تجهيز عرض العميل" maxlength="200" autocomplete="off"></div>
     <div class="f"><label for="pr">نسبة الإنجاز <b class="pv" id="pv">0%</b></label>
       <input id="pr" class="range" type="range" min="0" max="100" step="5" value="0">
       <div class="chips" id="pchips"></div></div>
     <div class="f"><label for="tw">المسؤول عنها <small>اختياري</small></label>
-      <input id="tw" class="in" placeholder="مثلاً: سارة" maxlength="160" autocomplete="off">
+      <input id="tw" class="in" placeholder="مثلًا: سارة" maxlength="160" autocomplete="off">
       <div class="chips mini" id="people"></div></div>
     <p class="err" id="terr" hidden></p>
     <button class="primary" id="tsave" type="button">انشر على الشاشة</button>
@@ -57,7 +57,7 @@
       <input id="tn" class="in" placeholder="اكتب النوع" maxlength="40" hidden></div>
 
     <div class="f"><label for="ti" id="tiLbl">العنوان</label>
-      <input id="ti" class="in big" placeholder="مثلاً: اجتماع مع فريق العميل" maxlength="200" autocomplete="off"></div>
+      <input id="ti" class="in big" placeholder="مثلًا: اجتماع مع فريق العميل" maxlength="200" autocomplete="off"></div>
 
     <div class="f"><label>اليوم</label><div class="chips scroll" id="days"></div>
       <input id="dIn" class="in" type="date" hidden></div>
@@ -71,10 +71,10 @@
 
     <div id="moreBox">
       <div class="f"><label for="pl">المكان <small>اختياري</small></label>
-        <input id="pl" class="in" placeholder="مثلاً: قاعة الاجتماعات" maxlength="120" autocomplete="off">
+        <input id="pl" class="in" placeholder="مثلًا: قاعة الاجتماعات" maxlength="120" autocomplete="off">
         <div class="chips mini" id="places"></div></div>
       <div class="f"><label for="w">مع مين <small>اختياري</small></label>
-        <input id="w" class="in" placeholder="مثلاً: فريق التصميم" maxlength="160" autocomplete="off"></div>
+        <input id="w" class="in" placeholder="مثلًا: فريق التصميم" maxlength="160" autocomplete="off"></div>
     </div>
 
     <p class="err" id="err" hidden></p>
@@ -89,12 +89,13 @@
 
   <section class="card">
     <div class="card-h"><h2>مقولة اليوم</h2></div>
-    <p class="help">تطلع فوق في نص الشاشة: حكمة، أو أي كلمة تبي الفريق يشوفها.</p>
-    <div class="f"><textarea id="qIn" class="in" rows="3" maxlength="160" placeholder="اكتب المقولة هنا"></textarea></div>
+    <p class="help">كل يوم تطلع على الشاشة مقولة جديدة لحالها، عن العمل والسعي والتفاؤل والنجاح. تبي غيرها اليوم؟ اكتبها هنا وتطلع بدالها لليوم بس.</p>
+    <div class="qnow"><span id="qNowL"></span><p id="qNowT"></p></div>
+    <div class="f"><label for="qIn">مقولة من عندك لليوم</label><textarea id="qIn" class="in" rows="3" maxlength="160" placeholder="اكتب المقولة هنا"></textarea></div>
     <div class="f"><label for="qBy">القائل <small>اختياري</small></label>
       <input id="qBy" class="in" maxlength="60" autocomplete="off"></div>
-    <button class="primary" id="qSave" type="button">انشر المقولة</button>
-    <button class="link qdel" id="qDel" type="button" hidden>شيل المقولة من الشاشة</button>
+    <button class="primary" id="qSave" type="button">انشرها لليوم</button>
+    <button class="link qdel" id="qDel" type="button" hidden>رجّع المقولة التلقائية</button>
   </section>
 
   <section class="card eomc">
@@ -102,16 +103,23 @@
     <div class="eom-row">
       <div class="eom-ph" id="eomPh"><img id="eomImg" alt="" hidden><span id="eomNone">ما فيه صورة</span></div>
       <div class="eom-act">
-        <p class="help">الصورة تطلع دائرية فوق يمين الشاشة، وتحتها «موظف الشهر».</p>
+        <p class="help">الصورة تطلع دائرية فوق يمين الشاشة وتحتها «موظف الشهر». ولما أحد يضغط عليها تفتح صفحة كاملة فيها الصورة والاسم والكلمة.</p>
         <label class="primary sm up" for="eomFile">ارفع صورة</label>
         <input id="eomFile" type="file" accept="image/*" hidden>
         <button class="link" id="eomDel" type="button" hidden>شيل الصورة</button>
       </div>
     </div>
+    <div class="f eom-f"><label for="eomNm">اسم الموظف</label>
+      <input id="eomNm" class="in" maxlength="40" autocomplete="off" placeholder="يطلع كبير في صفحة موظف الشهر"></div>
+    <div class="f"><label for="eomMsgIn">كلمة تحفيز له</label>
+      <textarea id="eomMsgIn" class="in" rows="3" maxlength="220" placeholder="مثلًا: شكرًا على التزامك وروحك الحلوة مع الفريق طول الشهر"></textarea></div>
+    <button class="primary" id="eomSave" type="button">انشر الاسم والكلمة</button>
   </section>
 
   <section class="card">
     <div class="card-h"><h2>الشاشة</h2></div>
+    <div class="f"><label>شكل الشاشة</label><div class="chips" id="themes"></div>
+      <p class="help hl">تلقائي: عادي بالنهار من 6 الصبح، وداكن من 6 المغرب.</p></div>
     <div class="f"><label for="pc">ربط شاشة جديدة</label>
       <p class="help">افتح رابط الشاشة على التلفزيون، يطلع لك رقم من 6 خانات. اكتبه هنا.</p>
       <div class="pairrow"><input id="pc" class="in" inputmode="numeric" maxlength="7" placeholder="000000" dir="ltr"><button class="primary sm" id="pbtn" type="button">اربط</button></div></div>

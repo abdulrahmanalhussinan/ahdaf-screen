@@ -1,5 +1,5 @@
 import { Store, TYPES, ls, esc, okTopic, makeSigner, now, addDays, toMin, fromMin, clock, fmtT, weekday, dayMonth,
-  dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, quoteOf } from './common.js';
+  dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, eomText, writtenQuote, autoQuote, themeSetting, MAXP } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const TIMES = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
@@ -45,7 +45,7 @@ function start() {
     chips($('types'), TYPES.map((t) => [t.k, `<i style="--c:${t.c === '#FFFFFF' ? '#1A033F' : t.c}"></i>${t.n}`]), (v) => v === f.k, (v) => { f.k = v; });
     $('tn').hidden = f.k !== 'other';
     $('tiLbl').textContent = notice ? 'نص الإعلان' : 'العنوان';
-    $('ti').placeholder = notice ? 'مثلاً: الخميس الدوام لين الساعة 2' : 'مثلاً: اجتماع مع فريق العميل';
+    $('ti').placeholder = notice ? 'مثلًا: الخميس الدوام لين الساعة 2' : 'مثلًا: اجتماع مع فريق العميل';
 
     const dayList = [0, 1, 2, 3, 4, 5, 6].map((n) => { const d = addDays(today, n); return [d, n < 2 ? dayLabel(d, today) : `${weekday(d)} <small>${dayMonth(d).split(' ')[0]}</small>`]; });
     dayList.push(['other', 'تاريخ ثاني']);
@@ -198,6 +198,7 @@ function start() {
   const tasks = taskPanel(() => store, toast);
   const eom = eomPanel(() => store, toast);
   const quote = quotePanel(() => store, toast);
+  const look = themePanel(() => store, toast);
 
   /* ---------- tabs ---------- */
   function setTab(t) {
@@ -208,11 +209,11 @@ function start() {
   $('tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.t); };
   setTab(ls.get('ed:tab') === 'tasks' ? 'tasks' : 'sched');
 
-  store = new Store(topic, { sign, onChange: () => { renderList(); tasks.list(); eom.show(); quote.show(); }, onStatus: setStatus });
+  store = new Store(topic, { sign, onChange: () => { renderList(); tasks.list(); eom.show(); quote.show(); look.show(); }, onStatus: setStatus });
   paint();
   tasks.paint();
   store.start();
-  setInterval(renderList, 60e3);
+  setInterval(() => { renderList(); quote.show(); }, 60e3);
   if (/^\d{6}$/.test(h.get('pair') || '')) { pair(h.get('pair')); history.replaceState(null, '', location.pathname + `#t=${topic}&k=${ls.get('ed:k')}`); }
 }
 
@@ -322,10 +323,13 @@ function quotePanel(getStore, toast) {
   $('qIn').addEventListener('input', () => { dirty = true; });
   $('qBy').addEventListener('input', () => { dirty = true; });
   function show() {
-    const q = getStore() ? quoteOf(getStore()) : null;
+    const q = getStore() ? writtenQuote(getStore()) : null;
+    const cur = q || autoQuote();
+    $('qNowL').textContent = q ? 'على الشاشة اليوم · كتبتها من اللوحة' : 'على الشاشة اليوم · مقولة اليوم التلقائية';
+    $('qNowT').textContent = '«' + cur.q + '»' + (cur.by ? '  — ' + cur.by : '');
     const key = q ? q.q + '|' + (q.by || '') : '';
     $('qDel').hidden = !q;
-    $('qSave').textContent = q ? 'حدّث المقولة' : 'انشر المقولة';
+    $('qSave').textContent = q ? 'حدّثها' : 'انشرها لليوم';
     if (key === shown || dirty) return; // don't overwrite what's being typed
     shown = key;
     $('qIn').value = q ? q.q : '';
@@ -341,22 +345,28 @@ function quotePanel(getStore, toast) {
     const ok = await getStore().publish(item);
     $('qSave').disabled = false;
     dirty = false; shown = null; show();
-    toast(ok ? 'طلعت المقولة على الشاشة ✓' : 'انحفظت، وبتطلع أول ما يرجع النت');
+    toast(ok ? 'طلعت المقولة على الشاشة لليوم ✓' : 'انحفظت، وبتطلع أول ما يرجع النت');
   };
   $('qDel').onclick = async () => {
-    const q = quoteOf(getStore());
-    if (!q || !confirm('تشيل المقولة من الشاشة؟')) return;
+    const q = writtenQuote(getStore());
+    if (!q || !confirm('ترجع مقولة اليوم التلقائية على الشاشة؟')) return;
     await getStore().publish({ ...q, del: 1 });
     dirty = false; shown = null; show();
-    toast('انشالت المقولة');
+    toast('رجعت المقولة التلقائية ✓');
   };
   return { show };
 }
 
 /* ---------- employee of the month photo ---------- */
 function eomPanel(getStore, toast) {
-  let shown = null;
+  let shown = null, textShown = null, dirty = false;
+  $('eomNm').addEventListener('input', () => { dirty = true; });
+  $('eomMsgIn').addEventListener('input', () => { dirty = true; });
   function show() {
+    const t = getStore() ? eomText(getStore()) : null;
+    const tk = t ? (t.nm || '') + '|' + (t.msg || '') : '';
+    $('eomSave').textContent = t ? 'حدّث الاسم والكلمة' : 'انشر الاسم والكلمة';
+    if (tk !== textShown && !dirty) { textShown = tk; $('eomNm').value = t ? t.nm || '' : ''; $('eomMsgIn').value = t ? t.msg || '' : ''; }
     const src = getStore() ? eomPhoto(getStore()) : null;
     if (src === shown) return;
     shown = src;
@@ -371,17 +381,17 @@ function eomPanel(getStore, toast) {
     try {
       const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
       const w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h);
-      for (const S of [256, 208, 168]) {
+      for (const S of [480, 400, 320, 256]) {
         const c = document.createElement('canvas');
         c.width = c.height = S;
         const g = c.getContext('2d');
         g.imageSmoothingQuality = 'high';
         g.drawImage(img, (w - side) / 2, (h - side) * 0.3, side, side, 0, 0, S, S);
-        for (const q of [0.82, 0.7, 0.58, 0.46]) {
+        for (const q of [0.8, 0.7, 0.6, 0.5]) {
           let d = c.toDataURL('image/webp', q);
           if (!d.startsWith('data:image/webp')) d = c.toDataURL('image/jpeg', q);
           const b64 = d.slice(d.indexOf(',') + 1);
-          if (b64.length <= 8 * 2800) return { mt: d.slice(5, d.indexOf(';')), b64 };
+          if (b64.length <= MAXP * 2800) return { mt: d.slice(5, d.indexOf(';')), b64 };
         }
       }
       throw new Error('too big');
@@ -409,6 +419,46 @@ function eomPanel(getStore, toast) {
     show();
     toast('انشالت الصورة');
   };
+  $('eomSave').onclick = async () => {
+    const nm = $('eomNm').value.trim().replace(/\s+/g, ' '), msg = $('eomMsgIn').value.trim().replace(/\s+/g, ' ');
+    const cur = getStore().map.get('eomt');
+    if (!nm && !msg) {
+      if (!cur || cur.it.del) { $('eomNm').focus(); return toast('اكتب اسم الموظف'); }
+      if (!confirm('تشيل الاسم والكلمة من صفحة موظف الشهر؟')) return;
+      await getStore().publish({ ...cur.it, del: 1 });
+      dirty = false; textShown = null; show();
+      return toast('انشال الاسم والكلمة');
+    }
+    const item = { id: 'eomt', x: 'eomt' };
+    if (nm) item.nm = nm;
+    if (msg) item.msg = msg;
+    $('eomSave').disabled = true;
+    const ok = await getStore().publish(item);
+    $('eomSave').disabled = false;
+    dirty = false; textShown = null; show();
+    toast(ok ? 'طلع في صفحة موظف الشهر ✓' : 'انحفظ، وبيطلع أول ما يرجع النت');
+  };
+  return { show };
+}
+
+/* ---------- screen look: داكن / عادي / تلقائي ---------- */
+function themePanel(getStore, toast) {
+  const LIST = [['dark', 'داكن'], ['light', 'عادي'], ['auto', 'تلقائي']];
+  let busy = false;
+  function show() {
+    const cur = themeSetting(getStore());
+    $('themes').innerHTML = LIST.map(([v, n]) => `<button type="button" class="chip${v === cur ? ' on' : ''}" data-v="${v}">${n}</button>`).join('');
+  }
+  $('themes').onclick = async (e) => {
+    const b = e.target.closest('.chip');
+    if (!b || busy || b.classList.contains('on')) return;
+    busy = true;
+    const ok = await getStore().publish({ id: 'cfg', x: 'cfg', th: b.dataset.v });
+    busy = false;
+    show();
+    toast(ok ? `تغيّر شكل الشاشة: ${b.textContent} ✓` : 'انحفظ، وبيتغير أول ما يرجع النت');
+  };
+  show();
   return { show };
 }
 
