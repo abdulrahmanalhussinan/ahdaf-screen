@@ -108,8 +108,8 @@ textarea.in{resize:vertical;min-height:84px;line-height:1.7}
 .it .t small{font-size:12px;color:var(--brand);font-weight:600}
 .it .c{width:5px;height:36px;border-radius:3px;background:var(--c)}
 .it .tx{min-width:0}
-.it .ti{font-weight:700;font-size:15px;line-height:1.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.it .sub{font-size:13px;line-height:1.7;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it .ti{font-weight:700;font-size:15px;line-height:1.7;overflow-wrap:anywhere}
+.it .sub{font-size:13px;line-height:1.65;color:var(--text-3);overflow-wrap:anywhere}
 .it .go{color:var(--text-3);font-size:18px}
 .it.past{opacity:.45}
 .it.sel{background:var(--soft);border-radius:12px}
