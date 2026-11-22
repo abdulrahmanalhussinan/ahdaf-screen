@@ -1,5 +1,5 @@
 import { Store, TYPES, ls, esc, okTopic, makeSigner, now, addDays, toMin, fromMin, clock, fmtT, weekday, dayMonth,
-  dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend } from './common.js';
+  dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, quoteOf } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const TIMES = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
@@ -154,7 +154,7 @@ function start() {
   /* ---------- list of what's on the board ---------- */
   function renderList() {
     const n = now(), today = n.date;
-    const items = store.items().filter((it) => it.d >= today).sort(byTime);
+    const items = store.items().filter((it) => isSched(it) && it.d >= today).sort(byTime);
     const upcoming = items.filter((it) => !(it.d === today && it.t && endMin(it) <= n.min));
     $('cnt').textContent = upcoming.length ? countText(upcoming.length) + ' جاية' : '';
     if (!items.length) { $('list').innerHTML = `<p class="empty">الشاشة فاضية. أول موعد تضيفه يطلع عليها على طول.</p>`; return; }
@@ -195,11 +195,221 @@ function start() {
   $('cpScreen').onclick = () => copy(screenUrl, 'انسخ رابط الشاشة ✓');
   $('cpAdmin').onclick = () => copy(adminUrl, 'انسخ رابط اللوحة ✓');
 
-  store = new Store(topic, { sign, onChange: renderList, onStatus: setStatus });
+  const tasks = taskPanel(() => store, toast);
+  const eom = eomPanel(() => store, toast);
+  const quote = quotePanel(() => store, toast);
+
+  /* ---------- tabs ---------- */
+  function setTab(t) {
+    ls.set('ed:tab', t);
+    for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.t === t);
+    for (const sec of document.querySelectorAll('[data-tab]')) sec.hidden = sec.dataset.tab !== t;
+  }
+  $('tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.t); };
+  setTab(ls.get('ed:tab') === 'tasks' ? 'tasks' : 'sched');
+
+  store = new Store(topic, { sign, onChange: () => { renderList(); tasks.list(); eom.show(); quote.show(); }, onStatus: setStatus });
   paint();
+  tasks.paint();
   store.start();
   setInterval(renderList, 60e3);
   if (/^\d{6}$/.test(h.get('pair') || '')) { pair(h.get('pair')); history.replaceState(null, '', location.pathname + `#t=${topic}&k=${ls.get('ed:k')}`); }
+}
+
+/* ---------- tasks tab ---------- */
+function taskPanel(getStore, toast) {
+  const PCTS = [0, 25, 50, 75, 100];
+  const tf = blankTask();
+  function blankTask(dep) { return { id: null, dep: dep || 'pm', dn: '', ti: '', p: 0, w: '' }; }
+
+  function chips(box, list, isOn, onPick) {
+    box.innerHTML = list.map(([v, label], i) => `<button type="button" class="chip${isOn(v) ? ' on' : ''}" data-i="${i}">${label}</button>`).join('');
+    box.onclick = (e) => { const b = e.target.closest('.chip'); if (b) { onPick(list[+b.dataset.i][0]); paint(); } };
+  }
+  function paint() {
+    chips($('deps'), [...DEPS.map((d) => [d.k, d.n]), ['other', 'أخرى']], (v) => v === tf.dep, (v) => { tf.dep = v; });
+    $('dn').hidden = tf.dep !== 'other';
+    $('pr').value = tf.p;
+    $('pv').textContent = tf.p + '%';
+    chips($('pchips'), PCTS.map((v) => [v, v + '%']), (v) => v === tf.p, (v) => { tf.p = v; });
+    $('pchips').classList.add('pct');
+    const people = ls.get('ed:people', []);
+    $('people').innerHTML = people.map((n) => `<button type="button" class="chip">${esc(n)}</button>`).join('');
+    $('people').onclick = (e) => { const b = e.target.closest('.chip'); if (b) $('tw').value = tf.w = b.textContent; };
+    const editing = !!tf.id;
+    $('tftitle').textContent = editing ? 'تعديل المهمة' : 'مهمة جديدة';
+    $('tsave').textContent = editing ? 'احفظ التعديل' : 'انشر على الشاشة';
+    $('tdel').hidden = $('tcancel').hidden = !editing;
+  }
+  $('pr').addEventListener('input', (e) => {
+    tf.p = +e.target.value;
+    $('pv').textContent = tf.p + '%';
+    for (const c of $('pchips').children) c.classList.toggle('on', +c.textContent.replace('%', '') === tf.p);
+  });
+  for (const [id, key] of [['dn', 'dn'], ['tti', 'ti'], ['tw', 'w']]) $(id).addEventListener('input', (e) => { tf[key] = e.target.value; });
+
+  function fill(t) {
+    Object.assign(tf, blankTask(), { id: t.id, dep: t.dep, dn: t.dn || '', ti: t.ti, p: t.p, w: t.w || '' });
+    $('dn').value = tf.dn; $('tti').value = tf.ti; $('tw').value = tf.w;
+    paint(); list();
+    $('tform').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  function reset() {
+    Object.assign(tf, blankTask(tf.dep));
+    for (const id of ['dn', 'tti', 'tw']) $(id).value = '';
+    $('terr').hidden = true;
+    paint(); list();
+  }
+  $('tcancel').onclick = reset;
+  const fail = (m) => { $('terr').textContent = m; $('terr').hidden = false; };
+
+  $('tsave').onclick = async () => {
+    $('terr').hidden = true;
+    const ti = tf.ti.trim();
+    if (tf.dep === 'other' && !tf.dn.trim()) return fail('اكتب اسم القسم'), $('dn').focus();
+    if (!ti) return fail('اكتب المهمة'), $('tti').focus();
+    const item = { id: tf.id || 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), x: 'task', dep: tf.dep, ti, p: Math.max(0, Math.min(100, Math.round(tf.p))) };
+    if (tf.dep === 'other') item.dn = tf.dn.trim();
+    if (tf.w.trim()) { item.w = tf.w.trim(); ls.set('ed:people', [item.w, ...ls.get('ed:people', []).filter((n) => n !== item.w)].slice(0, 8)); }
+    $('tsave').disabled = true;
+    const ok = await getStore().publish(item);
+    $('tsave').disabled = false;
+    toast(ok ? (tf.id ? 'تحدّثت المهمة على الشاشة ✓' : 'طلعت المهمة على الشاشة ✓') : 'انحفظت، وبتطلع أول ما يرجع النت');
+    reset();
+  };
+  $('tdel').onclick = async () => {
+    const t = getStore().items().find((x) => x.id === tf.id);
+    if (!t || !confirm(`تحذف مهمة «${t.ti}»؟`)) return;
+    const ok = await getStore().publish({ ...t, del: 1 });
+    toast(ok ? 'انحذفت المهمة' : 'انحذفت، وبتتحدث أول ما يرجع النت');
+    reset();
+  };
+
+  function list() {
+    const store = getStore();
+    if (!store) return;
+    const all = store.items().filter(taskVisible);
+    const open = all.filter((t) => t.p < 100).length;
+    $('tcnt').textContent = all.length ? `${taskText(all.length)}${open < all.length ? ` · خلصت ${all.length - open}` : ''}` : '';
+    if (!all.length) { $('tlist').innerHTML = '<p class="empty">ما فيه مهام. أول مهمة تضيفها تطلع في صفحة المهام على الشاشة.</p>'; return; }
+    const groups = DEPS.map((d) => ({ key: d.k, n: d.n, items: [] }));
+    for (const t of all) {
+      const name = depName(t);
+      let g = groups.find((g) => (t.dep === 'other' ? g.key === 'other' && g.n === name : g.key === t.dep));
+      if (!g) groups.push((g = { key: 'other', n: name, items: [] }));
+      g.items.push(t);
+    }
+    $('tlist').innerHTML = groups.filter((g) => g.items.length).map((g) => {
+      g.items.sort((a, b) => (a.p >= 100) - (b.p >= 100) || b.v - a.v);
+      const avg = Math.round(g.items.reduce((s, t) => s + t.p, 0) / g.items.length);
+      return `<div class="grp"><div class="grp-h">${esc(g.n)}<span>${taskText(g.items.length)}</span><b class="avg"><bdi dir="ltr">${avg}%</bdi></b></div>
+        ${g.items.map((t) => `<button type="button" class="it tk-it${t.p >= 100 ? ' fin' : ''}${t.id === tf.id ? ' sel' : ''}" data-id="${esc(t.id)}">
+          <div class="tx"><div class="ti">${esc(t.ti)}</div>${t.w ? `<div class="sub">${esc(t.w)}</div>` : ''}<div class="mbar"><i style="width:${t.p}%"></i></div></div>
+          <span class="pc"><bdi dir="ltr">${t.p}%</bdi></span><span class="go">‹</span></button>`).join('')}</div>`;
+    }).join('');
+  }
+  $('tlist').onclick = (e) => {
+    const b = e.target.closest('.it');
+    const t = b && getStore().items().find((x) => x.id === b.dataset.id);
+    if (t) fill(t);
+  };
+  return { paint, list };
+}
+
+/* ---------- quote of the day ---------- */
+function quotePanel(getStore, toast) {
+  let dirty = false, shown = null;
+  $('qIn').addEventListener('input', () => { dirty = true; });
+  $('qBy').addEventListener('input', () => { dirty = true; });
+  function show() {
+    const q = getStore() ? quoteOf(getStore()) : null;
+    const key = q ? q.q + '|' + (q.by || '') : '';
+    $('qDel').hidden = !q;
+    $('qSave').textContent = q ? 'حدّث المقولة' : 'انشر المقولة';
+    if (key === shown || dirty) return; // don't overwrite what's being typed
+    shown = key;
+    $('qIn').value = q ? q.q : '';
+    $('qBy').value = q ? q.by || '' : '';
+  }
+  $('qSave').onclick = async () => {
+    const text = $('qIn').value.trim().replace(/\s+/g, ' ');
+    if (!text) { $('qIn').focus(); return toast('اكتب المقولة'); }
+    const item = { id: 'quote', x: 'quote', q: text };
+    const by = $('qBy').value.trim();
+    if (by) item.by = by;
+    $('qSave').disabled = true;
+    const ok = await getStore().publish(item);
+    $('qSave').disabled = false;
+    dirty = false; shown = null; show();
+    toast(ok ? 'طلعت المقولة على الشاشة ✓' : 'انحفظت، وبتطلع أول ما يرجع النت');
+  };
+  $('qDel').onclick = async () => {
+    const q = quoteOf(getStore());
+    if (!q || !confirm('تشيل المقولة من الشاشة؟')) return;
+    await getStore().publish({ ...q, del: 1 });
+    dirty = false; shown = null; show();
+    toast('انشالت المقولة');
+  };
+  return { show };
+}
+
+/* ---------- employee of the month photo ---------- */
+function eomPanel(getStore, toast) {
+  let shown = null;
+  function show() {
+    const src = getStore() ? eomPhoto(getStore()) : null;
+    if (src === shown) return;
+    shown = src;
+    $('eomImg').hidden = !src;
+    $('eomNone').hidden = !!src;
+    $('eomDel').hidden = !src;
+    if (src) $('eomImg').src = src;
+  }
+  // square crop a little above centre (where faces usually are), small enough to travel as a few messages
+  async function makePhoto(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+      const w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h);
+      for (const S of [256, 208, 168]) {
+        const c = document.createElement('canvas');
+        c.width = c.height = S;
+        const g = c.getContext('2d');
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(img, (w - side) / 2, (h - side) * 0.3, side, side, 0, 0, S, S);
+        for (const q of [0.82, 0.7, 0.58, 0.46]) {
+          let d = c.toDataURL('image/webp', q);
+          if (!d.startsWith('data:image/webp')) d = c.toDataURL('image/jpeg', q);
+          const b64 = d.slice(d.indexOf(',') + 1);
+          if (b64.length <= 8 * 2800) return { mt: d.slice(5, d.indexOf(';')), b64 };
+        }
+      }
+      throw new Error('too big');
+    } finally { URL.revokeObjectURL(url); }
+  }
+  $('eomFile').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    let photo;
+    try { photo = await makePhoto(file); } catch { return toast('ما قدرت أقرأ الصورة، جرب صورة ثانية'); }
+    toast('جاري رفع الصورة…');
+    const store = getStore();
+    const key = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const parts = photo.b64.match(/.{1,2800}/g);
+    for (let i = 0; i < parts.length; i++) await store.publish({ id: 'eom-' + i, x: 'eomc', i, of: key, b: parts[i] });
+    const ok = await store.publish({ id: 'eom', x: 'eom', k: key, n: parts.length, mt: photo.mt });
+    show();
+    toast(ok ? 'طلعت صورة موظف الشهر ✓' : 'انحفظت، وبتطلع أول ما يرجع النت');
+  });
+  $('eomDel').onclick = async () => {
+    const e = getStore().map.get('eom');
+    if (!e || !confirm('تشيل صورة موظف الشهر من الشاشة؟')) return;
+    await getStore().publish({ ...e.it, del: 1 });
+    show();
+    toast('انشالت الصورة');
+  };
+  return { show };
 }
 
 let toastT;

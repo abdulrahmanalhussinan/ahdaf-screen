@@ -1,5 +1,5 @@
 import { Store, ls, esc, okTopic, now, addDays, toMin, clock, fmtT, weekday, dayMonth, fullDate, hijri, dayLabel,
-  durText, countText, endMin, byTime, typeOf, typeName, pairListen } from './common.js';
+  durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, quoteOf } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -7,6 +7,8 @@ const ICON = {
   pin: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>',
   team: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.2"/><path d="M3 19.5c.6-3.3 3-5.2 6-5.2s5.4 1.9 6 5.2"/><path d="M16 5.2a3 3 0 0 1 0 5.6M18 14.6c1.6.7 2.6 2.4 3 4.9"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>',
+  tasks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/></svg>',
+  cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
 };
 
 /* ---------- fit the 1920×1080 board to any screen ---------- */
@@ -35,7 +37,7 @@ function tick() {
   $('dname').textContent = weekday(n.date);
   $('gdate').textContent = fullDate(n.date);
   $('hdate').textContent = hijri(n.date);
-  if (n.min !== lastMin || n.sec % 20 === 0) { lastMin = n.min; if (store) render(); }
+  if (n.min !== lastMin || n.sec % 20 === 0) { lastMin = n.min; draw(); }
   // fresh page once a night so updates to the screen itself arrive
   if (n.h === 4 && n.m === 0 && performance.now() > 120e3) location.reload();
 }
@@ -52,9 +54,89 @@ function meta(it) {
 const tag = (it) => `<span class="tag" style="--c:${typeOf(it.k).c}">${esc(typeName(it))}</span>`;
 const timeBig = (t) => { const c = clock(t); return `<bdi class="hm">${c.hm}</bdi><span class="ap">${c.ap}</span>`; };
 
+/* ---------- two pages on one screen: the schedule and the tasks board ---------- */
+let view = new URLSearchParams(location.hash.slice(1)).get('v') === 'tasks' ? 'tasks' : 'sched';
+function setView(v) {
+  view = v;
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (v === 'tasks') p.set('v', 'tasks'); else p.delete('v');
+  history.replaceState(null, '', location.pathname + location.search + (p.toString() ? '#' + p : '')); // survives a reload
+  $('vSched').hidden = v !== 'sched';
+  $('vTasks').hidden = v !== 'tasks';
+  $('what').textContent = v === 'tasks' ? 'آخر المهام' : 'جدول الفريق';
+  $('switch').innerHTML = v === 'tasks' ? `${ICON.cal}الجدول من هنا` : `${ICON.tasks}المهام من هنا`;
+  draw();
+}
+$('switch').addEventListener('click', () => setView(view === 'tasks' ? 'sched' : 'tasks'));
+function draw() { if (!store) return; showEom(); showQuote(); (view === 'tasks' ? renderTasks : render)(); }
+
+let quoteShown;
+function showQuote() {
+  const q = quoteOf(store);
+  const key = q ? q.q + '|' + (q.by || '') : '';
+  if (key === quoteShown) return;
+  quoteShown = key;
+  $('quote').hidden = !q;
+  if (!q) return;
+  const p = $('qt');
+  p.textContent = '«' + q.q + '»';
+  if (q.by) { const by = document.createElement('span'); by.className = 'by'; by.textContent = '  — ' + q.by; p.append(' ', by); }
+  // longer sayings get a smaller size so they still fit in two lines
+  let size = 29;
+  p.style.fontSize = size + 'px';
+  while (p.scrollHeight > p.clientHeight + 2 && size > 18) { size -= 2; p.style.fontSize = size + 'px'; }
+}
+
+/* employee of the month: round photo top right, «موظف الشهر» fixed under it */
+let eomShown;
+function showEom() {
+  const src = eomPhoto(store);
+  if (src === eomShown) return;
+  eomShown = src;
+  $('eomImg').hidden = !src;
+  $('eomMark').hidden = !!src;
+  if (src) $('eomImg').src = src;
+}
+
+function renderTasks() {
+  const cols = DEPS.map((d) => ({ key: d.k, n: d.n, items: [] }));
+  for (const t of store.items().filter(taskVisible)) {
+    const name = depName(t);
+    let c = cols.find((c) => (t.dep === 'other' ? c.key === 'other' && c.n === name : c.key === t.dep));
+    if (!c) cols.push((c = { key: 'other', n: name, items: [] }));
+    c.items.push(t);
+  }
+  const card = (t) => `<div class="tk${t.p >= 100 ? ' fin' : ''}"><div class="tt">${esc(t.ti)}</div>
+    <div class="tm"><span class="who">${esc(t.w || '')}</span><span class="pc"><bdi dir="ltr">${t.p >= 100 ? '✓ ' : ''}${t.p}%</bdi></span></div>
+    <div class="tb"><i style="width:${t.p}%"></i></div></div>`;
+  const board = $('board');
+  board.innerHTML = cols.map((c, i) => {
+    c.items.sort((a, b) => (a.p >= 100) - (b.p >= 100) || b.v - a.v); // newest first, finished at the bottom
+    const avg = c.items.length ? Math.round(c.items.reduce((s, t) => s + t.p, 0) / c.items.length) : null;
+    const fin = c.items.filter((t) => t.p >= 100).length;
+    return `<section class="dep${i === 0 ? ' main' : ''}">
+      <div class="dep-h"><b>${esc(c.n)}</b><span>${c.items.length ? taskText(c.items.length) : ''}${fin ? ` · خلصت ${fin}` : ''}</span></div>
+      <div class="dep-p"><span class="num"><bdi dir="ltr">${avg == null ? '—' : `${avg}<small>%</small>`}</bdi></span><span class="lbl">نسبة الإنجاز</span></div>
+      <div class="pbar"><i style="width:${avg || 0}%"></i></div>
+      <div class="tl">${c.items.length ? c.items.map(card).join('') : '<div class="none">ما فيه مهام</div>'}</div>
+    </section>`;
+  }).join('');
+  for (const tl of board.querySelectorAll('.tl')) {
+    const cards = [...tl.querySelectorAll('.tk')];
+    const more = document.createElement('div');
+    more.className = 'more';
+    let hidden = 0;
+    while (tl.scrollHeight > tl.clientHeight + 1 && cards.length > 1) {
+      cards.pop().remove(); hidden++;
+      more.textContent = `+ ${taskText(hidden)}`;
+      if (!more.isConnected) tl.appendChild(more);
+    }
+  }
+}
+
 function render() {
   const n = now(), today = n.date;
-  const all = store.items();
+  const all = store.items().filter(isSched);
   const timed = all.filter((it) => it.k !== 'notice');
   const todays = timed.filter((it) => it.d === today).sort(byTime);
   const state = (it) => (!it.t ? 'day' : endMin(it) <= n.min ? 'past' : toMin(it.t) <= n.min ? 'now' : 'next');
@@ -225,12 +307,13 @@ addEventListener('hashchange', () => location.reload());
 
 /* ---------- go ---------- */
 const topic = readTopic();
-document.fonts?.ready.then(() => { if (store) render(); });
-document.fonts?.addEventListener?.('loadingdone', () => { if (store) render(); });
+document.fonts?.ready.then(draw);
+document.fonts?.addEventListener?.('loadingdone', draw);
 if (!topic) {
   startPairing();
 } else {
-  store = new Store(topic, { onChange: render, onStatus: setStatus });
+  store = new Store(topic, { onChange: draw, onStatus: setStatus });
+  setView(view);
   store.start();
 }
 tick();

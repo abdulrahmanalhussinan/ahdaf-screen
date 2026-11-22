@@ -21,6 +21,21 @@ export const TYPES = [
 export const typeOf = (k) => TYPES.find((t) => t.k === k) || TYPES[TYPES.length - 1];
 export const typeName = (it) => (it.k === 'other' && it.tn ? it.tn : typeOf(it.k).n);
 
+// Task board columns, right to left. «أخرى» adds its own column by name.
+export const DEPS = [
+  { k: 'pm', n: 'إدارة المشاريع' },
+  { k: 'bd', n: 'تطوير الأعمال' },
+  { k: 'inf', n: 'المؤثرين' },
+  { k: 'dig', n: 'الديجتال' },
+  { k: 'prod', n: 'الإنتاج' },
+  { k: 'pr', n: 'العلاقات العامة' },
+];
+export const depName = (t) => (t.dep === 'other' ? t.dn || 'أخرى' : (DEPS.find((d) => d.k === t.dep) || { n: t.dn || 'أخرى' }).n);
+export const isTask = (it) => it.x === 'task';
+export const isSched = (it) => !it.x;
+const DAY = 86400e3;
+export const DONE_DAYS = 7; // a finished task stays on the board this long, then drops off
+
 export const ls = {
   get(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
@@ -98,16 +113,42 @@ export function durText(mins) {
   return [h ? plural(h, 'ساعة', 'ساعتين', 'ساعات', 'ساعة') : '', m ? plural(m, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة') : ''].filter(Boolean).join(' و') || 'أقل من دقيقة';
 }
 export const countText = (n) => plural(n, 'موعد واحد', 'موعدين', 'مواعيد', 'موعد');
+export const taskText = (n) => plural(n, 'مهمة واحدة', 'مهمتين', 'مهام', 'مهمة');
 export const endMin = (it) => (it.e ? toMin(it.e) : toMin(it.t) + 60);
 export const byTime = (a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : (toMin(a.t) ?? -1) - (toMin(b.t) ?? -1));
 
 /* ---------- items ---------- */
 const S = (v, n) => v === undefined || (typeof v === 'string' && v.length <= n);
 function valid(it) {
-  return it && typeof it.id === 'string' && it.id.length <= 40 && typeof it.v === 'number'
-    && /^\d{4}-\d\d-\d\d$/.test(it.d) && (it.t === '' || /^\d\d:\d\d$/.test(it.t)) && (!it.e || /^\d\d:\d\d$/.test(it.e))
+  if (!it || typeof it.id !== 'string' || it.id.length > 40 || typeof it.v !== 'number') return false;
+  if (it.x === 'eom') return it.id === 'eom' && (!!it.del || (typeof it.k === 'string' && it.k.length <= 24 && Number.isInteger(it.n) && it.n >= 1 && it.n <= 8 && /^image\/(webp|jpeg|png)$/.test(it.mt)));
+  if (it.x === 'eomc') return /^eom-\d$/.test(it.id) && Number.isInteger(it.i) && it.i >= 0 && it.i < 8 && typeof it.of === 'string' && it.of.length <= 24
+    && typeof it.b === 'string' && it.b.length <= 3000 && /^[A-Za-z0-9+/=]*$/.test(it.b);
+  if (it.x === 'quote') return it.id === 'quote' && (!!it.del || (typeof it.q === 'string' && it.q.length >= 1 && it.q.length <= 200 && S(it.by, 60)));
+  if (it.x && !isTask(it)) return false;
+  if (isTask(it)) return typeof it.dep === 'string' && it.dep.length <= 20 && S(it.dn, 40) && typeof it.ti === 'string' && S(it.ti, 200)
+    && typeof it.p === 'number' && it.p >= 0 && it.p <= 100 && S(it.w, 160);
+  return /^\d{4}-\d\d-\d\d$/.test(it.d) && (it.t === '' || /^\d\d:\d\d$/.test(it.t)) && (!it.e || /^\d\d:\d\d$/.test(it.e))
     && typeof it.k === 'string' && S(it.ti, 200) && S(it.tn, 40) && S(it.pl, 120) && S(it.w, 160);
 }
+// Still worth holding on to locally?
+function keep(it, today) {
+  if (it.x === 'eom' || it.x === 'eomc' || it.x === 'quote') return true;
+  if (isTask(it)) {
+    const age = Date.now() - it.v;
+    if (it.del) return age < 30 * DAY; // remember deletions so an old phone can't bring a task back
+    return it.p < 100 || age < DONE_DAYS * DAY;
+  }
+  return it.d >= addDays(today, -1);
+}
+// Still worth keeping alive on ntfy?
+function refresh(it, today) {
+  if (it.x === 'quote') return true;
+  if (it.x === 'eom' || it.x === 'eomc') return true; // pieces of an older photo are skipped in keepalive
+  if (isTask(it)) return it.del ? Date.now() - it.v < 14 * DAY : keep(it, today);
+  return it.d >= today;
+}
+export const taskVisible = (it) => isTask(it) && !it.del && keep(it, now().date);
 
 export class Store {
   constructor(topic, { onChange = () => {}, onStatus = () => {}, sign = null } = {}) {
@@ -151,24 +192,32 @@ export class Store {
     } catch { this.status(false); }
   }
   async ingest(m) {
-    let env, it;
+    let env;
     try { env = JSON.parse(m.message); } catch { return; }
+    // keep-alive bundles carry several signed items in one message
+    if (env && Array.isArray(env.b)) { for (const sub of env.b.slice(0, 60)) await this.take(sub, m.expires); return; }
+    await this.take(env, m.expires);
+  }
+  async take(env, expires = 0) {
+    let it;
     if (!env || typeof env.p !== 'string' || typeof env.s !== 'string') return;
     if (!(await verify(env.p, env.s))) return;
     try { it = JSON.parse(env.p); } catch { return; }
     if (!valid(it)) return;
+    const raw = ascii(JSON.stringify({ p: env.p, s: env.s }));
     const cur = this.map.get(it.id);
-    if (cur && it.v === cur.it.v) { cur.exp = Math.max(cur.exp || 0, m.expires || 0); cur.raw = cur.raw || m.message; this.save(); return; }
+    if (cur && it.v === cur.it.v) { cur.exp = Math.max(cur.exp || 0, expires); this.save(); return; }
     if (cur && it.v < cur.it.v) return;
-    this.map.set(it.id, { it, raw: m.message, exp: m.expires || 0 });
+    if (!keep(it, now().date)) return;
+    this.map.set(it.id, { it, raw, exp: expires });
     this.save(); this.changed();
   }
   changed() { clearTimeout(this._ct); this._ct = setTimeout(() => this.onChange(), 50); }
   save() { clearTimeout(this._st); this._st = setTimeout(() => ls.set(this.key, [...this.map.values()]), 300); }
   prune() {
-    const y = addDays(now().date, -1);
+    const today = now().date;
     let gone = false;
-    for (const [id, e] of this.map) if (e.it.d < y) { this.map.delete(id); gone = true; }
+    for (const [id, e] of this.map) if (!keep(e.it, today)) { this.map.delete(id); gone = true; }
     if (gone) { this.save(); this.changed(); }
   }
   async publish(it) {
@@ -198,16 +247,41 @@ export class Store {
     finally { this._fl = false; this.onStatus(this.online); }
   }
   // Re-post (same signed text) anything still relevant whose copy on ntfy runs out within 4 hours.
+  // Items go out packed several to a message, to stay far below ntfy's daily message limit.
   async keepalive() {
-    const today = now().date;
-    for (const e of [...this.map.values()]) {
-      if (e.it.d < today || (e.exp && e.exp - Date.now() / 1000 > 4 * 3600) || this.queue.includes(e.raw)) continue;
-      await new Promise((r) => setTimeout(r, 3000 + Math.random() * 25000));
-      if (this.map.get(e.it.id) !== e || (e.exp && e.exp - Date.now() / 1000 > 4 * 3600)) continue;
-      this.queue.push(e.raw); ls.set(this.key + ':q', this.queue);
-    }
-    this.flush();
+    if (this._ka) return;
+    this._ka = true;
+    try {
+      await new Promise((r) => setTimeout(r, 3000 + Math.random() * 25000)); // let another open screen go first
+      const today = now().date, cutoff = Date.now() / 1000 + 4 * 3600;
+      const eom = this.map.get('eom');
+      const current = (e) => e.it.x !== 'eomc' || (eom && !eom.it.del && e.it.of === eom.it.k);
+      const due = [...this.map.values()].filter((e) => refresh(e.it, today) && current(e) && (!e.exp || e.exp < cutoff) && !this.queue.some((q) => q.includes(e.raw)));
+      let pack = [], size = 0;
+      const out = () => { if (pack.length) this.queue.push(pack.length === 1 ? pack[0] : `{"b":[${pack.join(',')}]}`); pack = []; size = 0; };
+      for (const e of due) { if (size + e.raw.length > 3700) out(); pack.push(e.raw); size += e.raw.length + 1; }
+      out();
+      if (due.length) { ls.set(this.key + ':q', this.queue); this.flush(); }
+    } finally { this._ka = false; }
   }
+}
+
+export function quoteOf(store) {
+  const e = store.map.get('quote');
+  return e && !e.it.del ? e.it : null;
+}
+
+// The employee-of-the-month photo travels as a few signed pieces; null until all of them are here.
+export function eomPhoto(store) {
+  const e = store.map.get('eom');
+  if (!e || e.it.del) return null;
+  const parts = [];
+  for (let i = 0; i < e.it.n; i++) {
+    const c = store.map.get('eom-' + i);
+    if (!c || c.it.of !== e.it.k) return null;
+    parts.push(c.it.b);
+  }
+  return `data:${e.it.mt};base64,${parts.join('')}`;
 }
 
 /* ---------- pairing a TV with a short code ---------- */

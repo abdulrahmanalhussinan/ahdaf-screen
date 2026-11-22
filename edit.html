@@ -23,7 +23,34 @@
 </header>
 
 <main id="app" hidden>
-  <section class="card" id="form">
+  <nav class="tabs" id="tabs">
+    <button type="button" data-t="sched" class="on">المواعيد</button>
+    <button type="button" data-t="tasks">المهام</button>
+  </nav>
+
+  <section class="card" id="tform" data-tab="tasks" hidden>
+    <div class="card-h"><h2 id="tftitle">مهمة جديدة</h2><button class="link" id="tcancel" type="button" hidden>إلغاء التعديل</button></div>
+    <div class="f"><label>القسم</label><div class="chips" id="deps"></div>
+      <input id="dn" class="in" placeholder="اكتب اسم القسم" maxlength="40" hidden></div>
+    <div class="f"><label for="tti">المهمة</label>
+      <input id="tti" class="in big" placeholder="مثلاً: تجهيز عرض العميل" maxlength="200" autocomplete="off"></div>
+    <div class="f"><label for="pr">نسبة الإنجاز <b class="pv" id="pv">0%</b></label>
+      <input id="pr" class="range" type="range" min="0" max="100" step="5" value="0">
+      <div class="chips" id="pchips"></div></div>
+    <div class="f"><label for="tw">المسؤول عنها <small>اختياري</small></label>
+      <input id="tw" class="in" placeholder="مثلاً: سارة" maxlength="160" autocomplete="off">
+      <div class="chips mini" id="people"></div></div>
+    <p class="err" id="terr" hidden></p>
+    <button class="primary" id="tsave" type="button">انشر على الشاشة</button>
+    <button class="danger" id="tdel" type="button" hidden>احذف المهمة</button>
+  </section>
+
+  <section class="card" data-tab="tasks" hidden>
+    <div class="card-h"><h2>المهام على الشاشة</h2><span class="muted" id="tcnt"></span></div>
+    <div id="tlist"></div>
+  </section>
+
+  <section class="card" id="form" data-tab="sched">
     <div class="card-h"><h2 id="ftitle">موعد جديد</h2><button class="link" id="cancel" type="button" hidden>إلغاء التعديل</button></div>
 
     <div class="f"><label>النوع</label><div class="chips" id="types"></div>
@@ -55,9 +82,32 @@
     <button class="danger" id="del" type="button" hidden>احذفه من الشاشة</button>
   </section>
 
-  <section class="card">
+  <section class="card" data-tab="sched">
     <div class="card-h"><h2>على الشاشة</h2><span class="muted" id="cnt"></span></div>
     <div id="list"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-h"><h2>مقولة اليوم</h2></div>
+    <p class="help">تطلع فوق في نص الشاشة: حكمة، أو أي كلمة تبي الفريق يشوفها.</p>
+    <div class="f"><textarea id="qIn" class="in" rows="3" maxlength="160" placeholder="اكتب المقولة هنا"></textarea></div>
+    <div class="f"><label for="qBy">القائل <small>اختياري</small></label>
+      <input id="qBy" class="in" maxlength="60" autocomplete="off"></div>
+    <button class="primary" id="qSave" type="button">انشر المقولة</button>
+    <button class="link qdel" id="qDel" type="button" hidden>شيل المقولة من الشاشة</button>
+  </section>
+
+  <section class="card eomc">
+    <div class="card-h"><h2>موظف الشهر</h2></div>
+    <div class="eom-row">
+      <div class="eom-ph" id="eomPh"><img id="eomImg" alt="" hidden><span id="eomNone">ما فيه صورة</span></div>
+      <div class="eom-act">
+        <p class="help">الصورة تطلع دائرية فوق يمين الشاشة، وتحتها «موظف الشهر».</p>
+        <label class="primary sm up" for="eomFile">ارفع صورة</label>
+        <input id="eomFile" type="file" accept="image/*" hidden>
+        <button class="link" id="eomDel" type="button" hidden>شيل الصورة</button>
+      </div>
+    </div>
   </section>
 
   <section class="card">
