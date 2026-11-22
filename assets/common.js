@@ -1,0 +1,232 @@
+// Shared by the TV screen and the phone control panel.
+// Items live as signed messages on ntfy.sh (free, no account). Only the control panel holds the
+// private key, so only it can publish; the screen only verifies and shows. ntfy keeps a message
+// about 12 hours, so whoever is open re-publishes the same signed message before it runs out.
+
+export const TZ = 'Asia/Riyadh';
+export const NTFY = 'https://ntfy.sh';
+export const PAIR = 'ahdafscr-pair-';
+export const PUB = { kty: 'EC', crv: 'P-256', x: 'cIsJQ-MfaEn4BCQ2p1sKu-3V4Yapka-8zsObPbCHmOU', y: '1XjffS-YOfsxY0ytzJFR2HGShldHfmUMaIsxNZPNM0w' };
+
+export const TYPES = [
+  { k: 'meeting', n: 'اجتماع', c: '#B77BFF' },
+  { k: 'project', n: 'مشروع', c: '#FFB547' },
+  { k: 'client', n: 'زيارة عميل', c: '#3DD9C1' },
+  { k: 'shoot', n: 'تصوير', c: '#FF7AA8' },
+  { k: 'deadline', n: 'تسليم', c: '#FF8A4C' },
+  { k: 'event', n: 'فعالية', c: '#62B6FF' },
+  { k: 'notice', n: 'إعلان', c: '#FFFFFF' },
+  { k: 'other', n: 'أخرى', c: '#C9B6EC' },
+];
+export const typeOf = (k) => TYPES.find((t) => t.k === k) || TYPES[TYPES.length - 1];
+export const typeName = (it) => (it.k === 'other' && it.tn ? it.tn : typeOf(it.k).n);
+
+export const ls = {
+  get(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
+};
+
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// ntfy is happiest with plain ASCII bodies; \uXXXX is valid JSON and parses back to the same text.
+export const ascii = (s) => s.replace(/[\u0080-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+export const okTopic = (t) => typeof t === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(t);
+
+/* ---------- signing ---------- */
+const enc = new TextEncoder();
+const ALG = { name: 'ECDSA', hash: 'SHA-256' };
+const CURVE = { name: 'ECDSA', namedCurve: 'P-256' };
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); };
+const hasCrypto = () => !!(globalThis.crypto && crypto.subtle);
+let pubKeyP;
+const pubKey = () => (pubKeyP ||= crypto.subtle.importKey('jwk', { ...PUB, ext: true }, CURVE, false, ['verify']));
+const verified = new Set();
+
+export async function verify(p, s) {
+  if (verified.has(s + '|' + p)) return true;
+  if (!hasCrypto()) return true; // very old TV browsers: show rather than go blank
+  try {
+    const ok = await crypto.subtle.verify(ALG, await pubKey(), unb64u(s), enc.encode(p));
+    if (ok) verified.add(s + '|' + p);
+    return ok;
+  } catch { return false; }
+}
+
+// Returns a sign(str) function for the private part `d`, or null if it does not match PUB.
+export async function makeSigner(d) {
+  try {
+    const key = await crypto.subtle.importKey('jwk', { ...PUB, d, ext: true }, CURVE, false, ['sign']);
+    const sign = async (str) => b64u(await crypto.subtle.sign(ALG, key, enc.encode(str)));
+    const probe = 'probe' + Math.random();
+    return (await verify(probe, await sign(probe))) ? sign : null;
+  } catch { return null; }
+}
+
+/* ---------- time (always Riyadh time, whatever the device says) ---------- */
+const partsFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
+export function now() {
+  const p = {};
+  for (const x of partsFmt.formatToParts(new Date())) p[x.type] = x.value;
+  const h = +p.hour % 24, m = +p.minute;
+  return { date: `${p.year}-${p.month}-${p.day}`, min: h * 60 + m, sec: +p.second, h, m };
+}
+export const D = (ds) => new Date(ds + 'T12:00:00Z');
+export function addDays(ds, n) { const d = D(ds); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+export const toMin = (t) => (t ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : null);
+export const fromMin = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+export function clock(t) { if (!t) return null; let h = +t.slice(0, 2); const ap = h < 12 ? 'ص' : 'م'; h = h % 12 || 12; return { hm: `${h}:${t.slice(3, 5)}`, ap }; }
+export const fmtT = (t) => { const c = clock(t); return c ? `${c.hm} ${c.ap}` : ''; };
+const AR = 'ar-SA-u-ca-gregory-nu-latn';
+const wkF = new Intl.DateTimeFormat(AR, { weekday: 'long', timeZone: 'UTC' });
+const dmF = new Intl.DateTimeFormat(AR, { day: 'numeric', month: 'long', timeZone: 'UTC' });
+const dmyF = new Intl.DateTimeFormat(AR, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+let hijF; try { hijF = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura-nu-latn', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }); } catch {}
+export const weekday = (ds) => wkF.format(D(ds));
+export const dayMonth = (ds) => dmF.format(D(ds));
+export const fullDate = (ds) => dmyF.format(D(ds));
+export const hijri = (ds) => (hijF ? hijF.format(D(ds)) : '');
+export function dayLabel(ds, today) {
+  if (ds === today) return 'اليوم';
+  if (ds === addDays(today, 1)) return 'بكرة';
+  if (ds === addDays(today, 2)) return 'بعد بكرة';
+  return weekday(ds);
+}
+const plural = (n, one, two, few, many) => (n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`);
+export function durText(mins) {
+  mins = Math.max(0, Math.round(mins));
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return [h ? plural(h, 'ساعة', 'ساعتين', 'ساعات', 'ساعة') : '', m ? plural(m, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة') : ''].filter(Boolean).join(' و') || 'أقل من دقيقة';
+}
+export const countText = (n) => plural(n, 'موعد واحد', 'موعدين', 'مواعيد', 'موعد');
+export const endMin = (it) => (it.e ? toMin(it.e) : toMin(it.t) + 60);
+export const byTime = (a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : (toMin(a.t) ?? -1) - (toMin(b.t) ?? -1));
+
+/* ---------- items ---------- */
+const S = (v, n) => v === undefined || (typeof v === 'string' && v.length <= n);
+function valid(it) {
+  return it && typeof it.id === 'string' && it.id.length <= 40 && typeof it.v === 'number'
+    && /^\d{4}-\d\d-\d\d$/.test(it.d) && (it.t === '' || /^\d\d:\d\d$/.test(it.t)) && (!it.e || /^\d\d:\d\d$/.test(it.e))
+    && typeof it.k === 'string' && S(it.ti, 200) && S(it.tn, 40) && S(it.pl, 120) && S(it.w, 160);
+}
+
+export class Store {
+  constructor(topic, { onChange = () => {}, onStatus = () => {}, sign = null } = {}) {
+    Object.assign(this, { topic, onChange, onStatus, sign });
+    this.key = 'scr:' + topic;
+    this.map = new Map();
+    for (const e of ls.get(this.key, [])) if (e && e.it && e.raw && valid(e.it)) this.map.set(e.it.id, e);
+    this.queue = ls.get(this.key + ':q', []);
+    this.online = null;
+    this.beat = Date.now();
+  }
+  items() { return [...this.map.values()].map((e) => e.it).filter((it) => !it.del); }
+  start() {
+    this.prune();
+    this.onChange();
+    this.connect();
+    setInterval(() => { if (Date.now() - this.beat > 150e3) this.connect(); }, 30e3); // stream went quiet
+    setTimeout(() => this.keepalive(), 90e3);
+    setInterval(() => this.keepalive(), 10 * 60e3);
+    setInterval(() => { this.prune(); this.flush(); }, 30e3);
+    this.flush();
+  }
+  status(on) { if (on !== this.online) { this.online = on; this.onStatus(on); } }
+  connect() {
+    this.beat = Date.now();
+    if (this.es) this.es.close();
+    if (!('EventSource' in window)) { this.poll(); clearInterval(this._pi); this._pi = setInterval(() => this.poll(), 45e3); return; }
+    const es = (this.es = new EventSource(`${NTFY}/${this.topic}/sse?since=all`));
+    const alive = () => { this.beat = Date.now(); this.status(true); };
+    es.addEventListener('open', alive);
+    es.addEventListener('keepalive', alive);
+    es.onmessage = (ev) => { alive(); try { const m = JSON.parse(ev.data); if (m.event === 'message') this.ingest(m); } catch {} };
+    es.onerror = () => { this.status(false); if (es.readyState === 2) setTimeout(() => { if (this.es === es) this.connect(); }, 20e3); };
+  }
+  async poll() {
+    try {
+      const r = await fetch(`${NTFY}/${this.topic}/json?poll=1&since=all`);
+      if (!r.ok) throw 0;
+      for (const line of (await r.text()).split('\n')) if (line.trim()) { const m = JSON.parse(line); if (m.event === 'message') await this.ingest(m); }
+      this.beat = Date.now(); this.status(true);
+    } catch { this.status(false); }
+  }
+  async ingest(m) {
+    let env, it;
+    try { env = JSON.parse(m.message); } catch { return; }
+    if (!env || typeof env.p !== 'string' || typeof env.s !== 'string') return;
+    if (!(await verify(env.p, env.s))) return;
+    try { it = JSON.parse(env.p); } catch { return; }
+    if (!valid(it)) return;
+    const cur = this.map.get(it.id);
+    if (cur && it.v === cur.it.v) { cur.exp = Math.max(cur.exp || 0, m.expires || 0); cur.raw = cur.raw || m.message; this.save(); return; }
+    if (cur && it.v < cur.it.v) return;
+    this.map.set(it.id, { it, raw: m.message, exp: m.expires || 0 });
+    this.save(); this.changed();
+  }
+  changed() { clearTimeout(this._ct); this._ct = setTimeout(() => this.onChange(), 50); }
+  save() { clearTimeout(this._st); this._st = setTimeout(() => ls.set(this.key, [...this.map.values()]), 300); }
+  prune() {
+    const y = addDays(now().date, -1);
+    let gone = false;
+    for (const [id, e] of this.map) if (e.it.d < y) { this.map.delete(id); gone = true; }
+    if (gone) { this.save(); this.changed(); }
+  }
+  async publish(it) {
+    const cur = this.map.get(it.id);
+    it = { ...it, v: Math.max(Date.now(), (cur ? cur.it.v : 0) + 1) };
+    const p = JSON.stringify(it);
+    const raw = ascii(JSON.stringify({ p, s: await this.sign(p) }));
+    this.map.set(it.id, { it, raw, exp: 0 });
+    this.save(); this.changed();
+    this.queue.push(raw); ls.set(this.key + ':q', this.queue);
+    return this.flush();
+  }
+  async flush() {
+    if (this._fl || !this.queue.length) return !this.queue.length;
+    this._fl = true;
+    try {
+      while (this.queue.length) {
+        const r = await fetch(`${NTFY}/${this.topic}`, { method: 'POST', body: this.queue[0] });
+        if (!r.ok) throw 0;
+        const m = await r.json();
+        this.queue.shift(); ls.set(this.key + ':q', this.queue);
+        await this.ingest(m);
+      }
+      this.status(true);
+      return true;
+    } catch { this.status(false); return false; }
+    finally { this._fl = false; this.onStatus(this.online); }
+  }
+  // Re-post (same signed text) anything still relevant whose copy on ntfy runs out within 4 hours.
+  async keepalive() {
+    const today = now().date;
+    for (const e of [...this.map.values()]) {
+      if (e.it.d < today || (e.exp && e.exp - Date.now() / 1000 > 4 * 3600) || this.queue.includes(e.raw)) continue;
+      await new Promise((r) => setTimeout(r, 3000 + Math.random() * 25000));
+      if (this.map.get(e.it.id) !== e || (e.exp && e.exp - Date.now() / 1000 > 4 * 3600)) continue;
+      this.queue.push(e.raw); ls.set(this.key + ':q', this.queue);
+    }
+    this.flush();
+  }
+}
+
+/* ---------- pairing a TV with a short code ---------- */
+export async function pairSend(code, topic, sign) {
+  const p = JSON.stringify({ t: topic, c: code, v: Date.now() });
+  const r = await fetch(`${NTFY}/${PAIR}${code}`, { method: 'POST', body: ascii(JSON.stringify({ p, s: await sign(p) })) });
+  return r.ok;
+}
+export function pairListen(code, onTopic) {
+  const es = new EventSource(`${NTFY}/${PAIR}${code}/sse`);
+  es.onmessage = async (ev) => {
+    try {
+      const m = JSON.parse(ev.data);
+      if (m.event !== 'message') return;
+      const env = JSON.parse(m.message);
+      if (!(await verify(env.p, env.s))) return;
+      const x = JSON.parse(env.p);
+      if (x.c === code && Math.abs(Date.now() - x.v) < 30 * 60e3 && okTopic(x.t)) { es.close(); onTopic(x.t); }
+    } catch {}
+  };
+  return () => es.close();
+}

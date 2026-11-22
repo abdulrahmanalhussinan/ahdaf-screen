@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#2B0560">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="شاشة المكتب">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>لوحة شاشة المكتب · أهداف</title>
+<link rel="icon" href="assets/favicon-32.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="stylesheet" href="assets/edit.css">
+</head>
+<body>
+<header class="hdr">
+  <div class="hdr-in">
+    <img src="assets/logo-white.svg" alt="أهداف" class="logo">
+    <div class="hdr-t"><b>شاشة المكتب</b><span id="st" class="st">جاري الاتصال…</span></div>
+    <a id="view" class="view" target="_blank" rel="noopener">عرض الشاشة</a>
+  </div>
+</header>
+
+<main id="app" hidden>
+  <section class="card" id="form">
+    <div class="card-h"><h2 id="ftitle">موعد جديد</h2><button class="link" id="cancel" type="button" hidden>إلغاء التعديل</button></div>
+
+    <div class="f"><label>النوع</label><div class="chips" id="types"></div>
+      <input id="tn" class="in" placeholder="اكتب النوع" maxlength="40" hidden></div>
+
+    <div class="f"><label for="ti" id="tiLbl">العنوان</label>
+      <input id="ti" class="in big" placeholder="مثلاً: اجتماع مع فريق العميل" maxlength="200" autocomplete="off"></div>
+
+    <div class="f"><label>اليوم</label><div class="chips scroll" id="days"></div>
+      <input id="dIn" class="in" type="date" hidden></div>
+
+    <div id="timeBox">
+      <div class="f"><label>الساعة</label><div class="chips scroll" id="times"></div>
+        <input id="tIn" class="in" type="time" step="300" hidden></div>
+      <div class="f" id="durF"><label>المدة</label><div class="chips scroll" id="durs"></div>
+        <div class="to" id="eBox" hidden><span>إلى الساعة</span><input id="eIn" class="in" type="time" step="300"></div></div>
+    </div>
+
+    <div id="moreBox">
+      <div class="f"><label for="pl">المكان <small>اختياري</small></label>
+        <input id="pl" class="in" placeholder="مثلاً: قاعة الاجتماعات" maxlength="120" autocomplete="off">
+        <div class="chips mini" id="places"></div></div>
+      <div class="f"><label for="w">مع مين <small>اختياري</small></label>
+        <input id="w" class="in" placeholder="مثلاً: فريق التصميم" maxlength="160" autocomplete="off"></div>
+    </div>
+
+    <p class="err" id="err" hidden></p>
+    <button class="primary" id="save" type="button">انشر على الشاشة</button>
+    <button class="danger" id="del" type="button" hidden>احذفه من الشاشة</button>
+  </section>
+
+  <section class="card">
+    <div class="card-h"><h2>على الشاشة</h2><span class="muted" id="cnt"></span></div>
+    <div id="list"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-h"><h2>الشاشة</h2></div>
+    <div class="f"><label for="pc">ربط شاشة جديدة</label>
+      <p class="help">افتح رابط الشاشة على التلفزيون، يطلع لك رقم من 6 خانات. اكتبه هنا.</p>
+      <div class="pairrow"><input id="pc" class="in" inputmode="numeric" maxlength="7" placeholder="000000" dir="ltr"><button class="primary sm" id="pbtn" type="button">اربط</button></div></div>
+    <div class="links">
+      <button class="ghost" id="cpScreen" type="button">نسخ رابط الشاشة</button>
+      <button class="ghost" id="cpAdmin" type="button">نسخ رابط اللوحة لمسؤول ثاني</button>
+    </div>
+    <p class="help warn">رابط اللوحة يعطي صلاحية التعديل. لا ترسله إلا للي بيمسك الشاشة.</p>
+  </section>
+</main>
+
+<section id="locked" class="locked" hidden>
+  <img src="assets/mark.svg" alt="" width="64" height="64">
+  <h1>هذي اللوحة للمسؤول عن الشاشة</h1>
+  <p>افتحها من الرابط الخاص اللي وصلك. الرابط فيه مفتاح التعديل.</p>
+</section>
+
+<div class="toast" id="toast" role="status"></div>
+<script type="module" src="assets/edit.js"></script>
+</body>
+</html>
