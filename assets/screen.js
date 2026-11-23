@@ -11,6 +11,8 @@ const ICON = {
   cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
 };
+const FIT = 6; // tasks a department column should always have room for
+const TASK_SIZES = [22, 20.5, 19, 17.5, 16];
 const ROTATE = 30e3; // each page stays 30 seconds
 
 /* ---------- fit the 1920×1080 board to any screen ---------- */
@@ -228,8 +230,8 @@ function renderTasks() {
     if (!c) cols.push((c = { key: 'other', n: name, items: [] }));
     c.items.push(t);
   }
-  const card = (t) => `<div class="tk${t.p >= 100 ? ' fin' : ''}"><div class="tt">${esc(t.ti)}</div>
-    <div class="tm"><span class="who">${esc(t.w || '')}</span><span class="pc"><bdi dir="ltr">${t.p >= 100 ? '✓ ' : ''}${t.p}%</bdi></span></div>
+  const card = (t) => `<div class="tk${t.p >= 100 ? ' fin' : ''}"><span class="pc"><bdi dir="ltr">${t.p >= 100 ? '✓ ' : ''}${t.p}%</bdi></span>
+    <div class="tt">${esc(t.ti)}${t.w ? `<span class="who">· ${esc(t.w)}</span>` : ''}</div>
     <div class="tb"><i style="width:${t.p}%"></i></div></div>`;
   const board = $('board');
   board.innerHTML = cols.map((c, i) => {
@@ -243,7 +245,15 @@ function renderTasks() {
       <div class="tl">${c.items.length ? c.items.map(card).join('') : '<div class="none">ما فيه مهام</div>'}</div>
     </section>`;
   }).join('');
-  for (const tl of board.querySelectorAll('.tl')) {
+  // One text size for the whole board: the largest at which every column shows its first FIT tasks.
+  const lists = [...board.querySelectorAll('.tl')];
+  const fits = () => lists.every((tl) => {
+    const cards = tl.querySelectorAll('.tk');
+    const last = cards[Math.min(cards.length, FIT) - 1];
+    return !last || last.offsetTop + last.offsetHeight <= tl.clientHeight;
+  });
+  for (const f of TASK_SIZES) { board.style.setProperty('--tf', f + 'px'); if (fits()) break; }
+  for (const tl of lists) {
     const cards = [...tl.querySelectorAll('.tk')];
     const more = document.createElement('div');
     more.className = 'more';

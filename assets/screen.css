@@ -174,33 +174,33 @@ bdi{unicode-bidi:isolate}
 
 /* tasks board: إدارة المشاريع first (right), the other departments to its left */
 .board{flex:1;min-height:0;display:grid;grid-auto-flow:column;grid-template-columns:1.35fr;grid-auto-columns:1fr;gap:20px}
-.dep{min-width:0;min-height:0;border-radius:32px;background:var(--card);border:1px solid var(--line);padding:26px 24px 18px;display:flex;flex-direction:column;overflow:hidden}
+.dep{min-width:0;min-height:0;border-radius:30px;background:var(--card);border:1px solid var(--line);padding:20px 18px 14px;display:flex;flex-direction:column;overflow:hidden}
 .dep.main{background:var(--ink);border-color:transparent;color:#fff}
 .dep>*{flex:none}
 .dep-h{display:flex;flex-direction:column;align-items:flex-start;gap:0}
-.dep-h b{font-family:var(--display);font-weight:700;font-size:30px;line-height:1.5;max-width:100%;overflow-wrap:anywhere}
-.dep-h span{font-size:20px;line-height:1.5;color:var(--muted);white-space:nowrap;min-height:1.5em}
+.dep-h b{font-family:var(--display);font-weight:700;font-size:28px;line-height:1.45;max-width:100%;overflow-wrap:anywhere}
+.dep-h span{font-size:18px;line-height:1.5;color:var(--muted);white-space:nowrap;min-height:1.5em}
 .dep.main .dep-h span{color:#D9C2FF}
-.dep-p{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 12px;margin-top:12px}
-.dep-p .num{font-family:var(--display);font-weight:700;font-size:74px;line-height:.9}
-.dep-p .num small{font-size:36px;color:var(--acc);margin-left:4px}
+.dep-p{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px;margin-top:6px}
+.dep-p .num{font-family:var(--display);font-weight:700;font-size:60px;line-height:.9}
+.dep-p .num small{font-size:30px;color:var(--acc);margin-left:3px}
 .dep.main .dep-p .num small{color:#D9C2FF}
-.dep-p .lbl{font-size:20px;line-height:1.6;color:var(--muted);white-space:nowrap}
+.dep-p .lbl{font-size:18px;line-height:1.6;color:var(--muted);white-space:nowrap}
 .dep.main .dep-p .lbl{color:#D9C2FF}
-.pbar{height:10px;border-radius:99px;background:var(--track);margin:14px 0 18px;overflow:hidden}
+.pbar{height:8px;border-radius:99px;background:var(--track);margin:10px 0 14px;overflow:hidden}
 .pbar i{display:block;height:100%;border-radius:99px;background:var(--acc)}
 .dep.main .pbar,.dep.main .tk .tb{background:rgba(255,255,255,.16)}
 .dep.main .pbar i{background:#fff}
-.tl{flex:1 1 auto!important;min-height:0;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.tl{flex:1 1 auto!important;min-height:0;display:flex;flex-direction:column;gap:8px;overflow:hidden;position:relative}
 .tl>*{flex:none}
-.tk{border-radius:20px;background:var(--soft);border:1px solid var(--line);padding:15px 18px}
+.tk{border-radius:16px;background:var(--soft);border:1px solid var(--line);padding:9px 14px 11px;font-size:var(--tf,22px)}
 .dep.main .tk{background:rgba(255,255,255,.1);border-color:rgba(255,255,255,.14)}
-.tk .tt{font-size:25px;font-weight:700;line-height:1.6;padding-bottom:.2em;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:6;overflow:hidden}
-.tk .tm{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;margin-top:0}
-.tk .who{font-size:19px;line-height:1.65;color:var(--muted);min-width:0;overflow-wrap:anywhere}
+.tk .tt{font-size:1em;font-weight:700;line-height:1.5;padding-bottom:.08em;overflow-wrap:anywhere}
+
+.tk .who{font-size:.8em;font-weight:500;color:var(--muted);margin-right:.3em}
 .dep.main .tk .who{color:#D9C2FF}
-.tk .pc{font-family:var(--display);font-weight:700;font-size:27px;flex:none}
-.tk .tb{height:8px;border-radius:99px;background:var(--track);margin-top:8px;overflow:hidden}
+.tk .pc{float:left;font-family:var(--display);font-weight:700;font-size:.95em;line-height:1.58;margin-right:10px}
+.tk .tb{clear:both;height:5px;border-radius:99px;background:var(--track);margin-top:5px;overflow:hidden}
 .tk .tb i{display:block;height:100%;border-radius:99px;background:var(--acc)}
 .dep.main .tk .tb i{background:#fff}
 .tk.fin{opacity:.6}
@@ -208,7 +208,7 @@ bdi{unicode-bidi:isolate}
 .dep.main .tk.fin .pc{color:#3DD9C1}
 .tk.fin .tb i{background:var(--ok)}
 .dep.main .tk.fin .tb i{background:#3DD9C1}
-.tl .more{font-size:22px;padding:4px 4px 0}
+.tl .more{font-size:20px;line-height:1.5;padding:2px 4px 0}
 .dep .none{color:var(--muted);font-size:23px;margin:auto 0;text-align:center}
 .dep.main .none{color:#D9C2FF}
 
