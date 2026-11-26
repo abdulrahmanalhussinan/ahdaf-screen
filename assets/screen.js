@@ -146,22 +146,32 @@ const lines = (() => {
 })();
 
 /* ---------- full pages over the board: employee of the month (photo click) and «المرفق» (corner button) ---------- */
-// each stays 30 seconds, then the board comes back
+// the employee page goes back to the board after 30 seconds; «المرفق» stays put until someone presses «رجوع»
+// (it is kept in the link as p=att, so it is still there after the nightly reload)
 let page = null, pageUntil = 0, eomPageKey, attPageKey;
+let wantAtt = new URLSearchParams(location.hash.slice(1)).get('p') === 'att';
 const PAGES = { eom: { el: 'eomPage', back: 'eomBack', show: () => showEomPage() }, att: { el: 'attPage', back: 'attBack', show: () => showAttPage() } };
+function pageInLink(p) {
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (p) q.set('p', p); else q.delete('p');
+  history.replaceState(null, '', location.pathname + location.search + (q.toString() ? '#' + q : ''));
+}
 function openPage(p) {
   if (!store || page || (p === 'att' && !hasAtt())) return;
   page = p;
-  pageUntil = Date.now() + ROTATE;
+  const fixed = p === 'att';
+  pageUntil = fixed ? Infinity : Date.now() + ROTATE;
   eomPageKey = attPageKey = null;
   stage.classList.add('page-on');
   $(PAGES[p].el).hidden = false;
-  $(PAGES[p].back).innerHTML = `<i class="prog" style="--secs:${ROTATE / 1000}s"></i>${ICON.back}<span>رجوع</span>`;
+  $(PAGES[p].back).innerHTML = (fixed ? '' : `<i class="prog" style="--secs:${ROTATE / 1000}s"></i>`) + `${ICON.back}<span>رجوع</span>`;
+  if (fixed) pageInLink('att');
   PAGES[p].show();
 }
 function closePage() {
   if (!page) return;
   $(PAGES[page].el).hidden = true;
+  if (page === 'att') pageInLink(null);
   page = null;
   stage.classList.remove('page-on');
   setView(view, true);
@@ -233,6 +243,8 @@ function showAtt() {
   $('attBtn').hidden = !on;
   stage.classList.toggle('has-att', on);
   if (!on && page === 'att') closePage();
+  // it was open before a reload: open it again as soon as its content is here
+  if (on && wantAtt && !page) { wantAtt = false; openPage('att'); }
 }
 
 // the page it opens: the photo in its own shape (a little bigger than the employee photo), the title and the words beside it
