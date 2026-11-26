@@ -1,5 +1,5 @@
 import { Store, TYPES, ls, esc, okTopic, makeSigner, now, addDays, toMin, fromMin, clock, fmtT, weekday, dayMonth,
-  dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, eomText, writtenQuote, autoQuote, themeSetting, MAXP } from './common.js';
+  dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, eomText, tpicPhoto, tpicText, writtenQuote, autoQuote, themeSetting, MAXP } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const TIMES = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
@@ -197,6 +197,7 @@ function start() {
 
   const tasks = taskPanel(() => store, toast);
   const eom = eomPanel(() => store, toast);
+  const tpic = tpicPanel(() => store, toast);
   const quote = quotePanel(() => store, toast);
   const look = themePanel(() => store, toast);
 
@@ -209,7 +210,7 @@ function start() {
   $('tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.t); };
   setTab(ls.get('ed:tab') === 'tasks' ? 'tasks' : 'sched');
 
-  store = new Store(topic, { sign, onChange: () => { renderList(); tasks.list(); eom.show(); quote.show(); look.show(); }, onStatus: setStatus });
+  store = new Store(topic, { sign, onChange: () => { renderList(); tasks.list(); eom.show(); tpic.show(); quote.show(); look.show(); }, onStatus: setStatus });
   paint();
   tasks.paint();
   store.start();
@@ -375,40 +376,14 @@ function eomPanel(getStore, toast) {
     $('eomDel').hidden = !src;
     if (src) $('eomImg').src = src;
   }
-  // square crop a little above centre (where faces usually are), small enough to travel as a few messages
-  async function makePhoto(file) {
-    const url = URL.createObjectURL(file);
-    try {
-      const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
-      const w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h);
-      for (const S of [480, 400, 320, 256]) {
-        const c = document.createElement('canvas');
-        c.width = c.height = S;
-        const g = c.getContext('2d');
-        g.imageSmoothingQuality = 'high';
-        g.drawImage(img, (w - side) / 2, (h - side) * 0.3, side, side, 0, 0, S, S);
-        for (const q of [0.8, 0.7, 0.6, 0.5]) {
-          let d = c.toDataURL('image/webp', q);
-          if (!d.startsWith('data:image/webp')) d = c.toDataURL('image/jpeg', q);
-          const b64 = d.slice(d.indexOf(',') + 1);
-          if (b64.length <= MAXP * 2800) return { mt: d.slice(5, d.indexOf(';')), b64 };
-        }
-      }
-      throw new Error('too big');
-    } finally { URL.revokeObjectURL(url); }
-  }
   $('eomFile').addEventListener('change', async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
     let photo;
-    try { photo = await makePhoto(file); } catch { return toast('ما قدرت أقرأ الصورة، جرب صورة ثانية'); }
+    try { photo = await makePhoto(file, true); } catch { return toast('ما قدرت أقرأ الصورة، جرب صورة ثانية'); }
     toast('جاري رفع الصورة…');
-    const store = getStore();
-    const key = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const parts = photo.b64.match(/.{1,2800}/g);
-    for (let i = 0; i < parts.length; i++) await store.publish({ id: 'eom-' + i, x: 'eomc', i, of: key, b: parts[i] });
-    const ok = await store.publish({ id: 'eom', x: 'eom', k: key, n: parts.length, mt: photo.mt });
+    const ok = await sendPhoto(getStore(), 'eom', photo);
     show();
     toast(ok ? 'طلعت صورة موظف الشهر ✓' : 'انحفظت، وبتطلع أول ما يرجع النت');
   });
@@ -437,6 +412,107 @@ function eomPanel(getStore, toast) {
     $('eomSave').disabled = false;
     dirty = false; textShown = null; show();
     toast(ok ? 'طلع في صفحة موظف الشهر ✓' : 'انحفظ، وبيطلع أول ما يرجع النت');
+  };
+  return { show };
+}
+
+/* ---------- photos: small enough to travel as a few signed messages ---------- */
+// square = cropped square a little above centre (faces); otherwise the photo keeps its own shape
+async function makePhoto(file, square) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h);
+    for (const S of [480, 400, 320, 256]) {
+      const c = document.createElement('canvas');
+      const g = c.getContext('2d');
+      if (square) {
+        c.width = c.height = S;
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(img, (w - side) / 2, (h - side) * 0.3, side, side, 0, 0, S, S);
+      } else {
+        const k = Math.min(1, S / Math.max(w, h));
+        c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(img, 0, 0, c.width, c.height);
+      }
+      for (const q of [0.8, 0.7, 0.6, 0.5]) {
+        let d = c.toDataURL('image/webp', q);
+        if (!d.startsWith('data:image/webp')) d = c.toDataURL('image/jpeg', q);
+        const b64 = d.slice(d.indexOf(',') + 1);
+        if (b64.length <= MAXP * 2800) return { mt: d.slice(5, d.indexOf(';')), b64, w: c.width, h: c.height };
+      }
+    }
+    throw new Error('too big');
+  } finally { URL.revokeObjectURL(url); }
+}
+// pieces first, then the head that points at them, so a screen never shows half a photo
+async function sendPhoto(store, head, photo) {
+  const key = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const parts = photo.b64.match(/.{1,2800}/g);
+  for (let i = 0; i < parts.length; i++) await store.publish({ id: head + '-' + i, x: head + 'c', i, of: key, b: parts[i] });
+  const item = { id: head, x: head, k: key, n: parts.length, mt: photo.mt };
+  if (head !== 'eom') { item.w = photo.w; item.h = photo.h; }
+  return store.publish(item);
+}
+
+/* ---------- the picture in the right corner of the tasks page ---------- */
+function tpicPanel(getStore, toast) {
+  let shown = null, textShown = null, dirty = false;
+  $('tpTi').addEventListener('input', () => { dirty = true; });
+  $('tpMsg').addEventListener('input', () => { dirty = true; });
+  function show() {
+    const store = getStore();
+    const t = store ? tpicText(store) : null;
+    const tk = t ? (t.ti || '') + '|' + (t.msg || '') : '';
+    $('tpSave').textContent = t ? 'حدّث العنوان والكلام' : 'انشر العنوان والكلام';
+    if (tk !== textShown && !dirty) { textShown = tk; $('tpTi').value = t ? t.ti || '' : ''; $('tpMsg').value = t ? t.msg || '' : ''; }
+    const ph = store ? tpicPhoto(store) : null;
+    const src = ph ? ph.src : null;
+    if (src === shown) return;
+    shown = src;
+    $('tpImg').hidden = !src;
+    $('tpNone').hidden = !!src;
+    $('tpDel').hidden = !src;
+    $('tpFile').previousElementSibling.textContent = src ? 'غيّر الصورة' : 'أضف صورة';
+    if (src) $('tpImg').src = src;
+  }
+  $('tpFile').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    let photo;
+    try { photo = await makePhoto(file, false); } catch { return toast('ما قدرت أقرأ الصورة، جرب صورة ثانية'); }
+    toast('جاري رفع الصورة…');
+    const ok = await sendPhoto(getStore(), 'tpic', photo);
+    show();
+    toast(ok ? 'طلعت الصورة في صفحة المهام ✓' : 'انحفظت، وبتطلع أول ما يرجع النت');
+  });
+  $('tpDel').onclick = async () => {
+    const e = getStore().map.get('tpic');
+    if (!e || !confirm('تشيل الصورة من صفحة المهام؟')) return;
+    await getStore().publish({ ...e.it, del: 1 });
+    show();
+    toast('انشالت الصورة');
+  };
+  $('tpSave').onclick = async () => {
+    const ti = $('tpTi').value.trim().replace(/\s+/g, ' '), msg = $('tpMsg').value.trim().replace(/\s+/g, ' ');
+    const cur = getStore().map.get('tpict');
+    if (!ti && !msg) {
+      if (!cur || cur.it.del) { $('tpTi').focus(); return toast('اكتب العنوان أو الكلام'); }
+      if (!confirm('تشيل العنوان والكلام من صفحة المهام؟')) return;
+      await getStore().publish({ ...cur.it, del: 1 });
+      dirty = false; textShown = null; show();
+      return toast('انشال العنوان والكلام');
+    }
+    const item = { id: 'tpict', x: 'tpict' };
+    if (ti) item.ti = ti;
+    if (msg) item.msg = msg;
+    $('tpSave').disabled = true;
+    const ok = await getStore().publish(item);
+    $('tpSave').disabled = false;
+    dirty = false; textShown = null; show();
+    toast(ok ? 'طلع العنوان والكلام في صفحة المهام ✓' : 'انحفظ، وبيطلع أول ما يرجع النت');
   };
   return { show };
 }

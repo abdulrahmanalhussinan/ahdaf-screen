@@ -172,8 +172,19 @@ bdi{unicode-bidi:isolate}
 @keyframes prog{to{transform:scaleX(1)}}
 .switch:hover,.switch:focus-visible{background:var(--acc);color:var(--on-acc);outline:none}
 
+/* the picture card in the right corner of the tasks page (only when something is set) */
+#vTasks{flex-direction:row;gap:20px}
+.tpic{flex:none;width:240px;min-height:0;border-radius:30px;background:var(--card);border:1px solid var(--line);padding:20px 18px 18px;
+  display:flex;flex-direction:column;align-items:stretch;overflow:hidden;transition:background-color .8s,border-color .8s}
+.tpic>*{flex:none}
+.tpic h3{margin:0 0 12px;font-family:var(--display);font-weight:700;font-size:30px;line-height:1.5;padding-bottom:.12em;color:var(--text);overflow-wrap:anywhere;text-wrap:balance}
+.tpic-ph{display:flex;justify-content:center}
+.tpic-ph img{display:block;border-radius:20px;border:3px solid var(--acc);box-shadow:0 0 0 5px var(--chip);object-fit:cover;background:var(--ink)}
+.tpic p{margin:16px 0 0;font-size:24px;font-weight:500;line-height:1.65;padding-bottom:.2em;color:var(--sub);overflow-wrap:anywhere}
+.tpic h3[hidden]+.tpic-ph{margin-top:6px}
+
 /* tasks board: إدارة المشاريع first (right), the other departments to its left */
-.board{flex:1;min-height:0;display:grid;grid-auto-flow:column;grid-template-columns:1.35fr;grid-auto-columns:1fr;gap:20px}
+.board{flex:1;min-width:0;min-height:0;display:grid;grid-auto-flow:column;grid-template-columns:1.35fr;grid-auto-columns:1fr;gap:20px}
 .dep{min-width:0;min-height:0;border-radius:30px;background:var(--card);border:1px solid var(--line);padding:20px 18px 14px;display:flex;flex-direction:column;overflow:hidden}
 .dep.main{background:var(--ink);border-color:transparent;color:#fff}
 .dep>*{flex:none}

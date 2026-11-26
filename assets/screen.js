@@ -1,5 +1,5 @@
 import { Store, ls, esc, okTopic, now, addDays, toMin, clock, fmtT, weekday, dayMonth, fullDate, hijri, dayLabel,
-  durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, quoteOf, themeNow } from './common.js';
+  durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, tpicPhoto, tpicText, quoteOf, themeNow } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -222,7 +222,40 @@ function showEom() {
   if (src) $('eomImg').src = src;
 }
 
+/* the picture in the right corner of the tasks page: title, photo, words under it */
+const TPIC_W = 200; // photo box inside the card (the employee photo is 100, this is a bit bigger)
+let tpicKey;
+function showTpic() {
+  const ph = tpicPhoto(store), t = tpicText(store) || {};
+  const key = [ph ? ph.src.length + ph.src.slice(-32) : '', t.ti, t.msg].join('|');
+  if (key === tpicKey) return;
+  tpicKey = key;
+  const box = $('tpic'), ti = $('tpicTi'), msg = $('tpicMsg'), img = $('tpicImg');
+  box.hidden = !ph && !t.ti && !t.msg;
+  if (box.hidden) return;
+  ti.textContent = t.ti || ''; ti.hidden = !t.ti;
+  msg.textContent = t.msg || ''; msg.hidden = !t.msg;
+  $('tpicPh').hidden = !ph;
+  if (ph) img.src = ph.src;
+  // the photo keeps its own shape; its box is sized here so the text can be fitted right away
+  const setPhoto = (maxH) => {
+    if (!ph) return;
+    const s = Math.min(TPIC_W / ph.w, maxH / ph.h);
+    img.style.width = Math.round(ph.w * s) + 'px';
+    img.style.height = Math.round(ph.h * s) + 'px';
+  };
+  const over = () => box.scrollHeight > box.clientHeight + 1;
+  let a = 30, b = 24, hh = 210;
+  const set = () => { ti.style.fontSize = a + 'px'; msg.style.fontSize = b + 'px'; setPhoto(hh); };
+  set();
+  // long words get smaller before the title does, and the photo gives up height last
+  while (over() && b > 17) { b -= 1; set(); }
+  while (over() && a > 22) { a -= 2; set(); }
+  while (over() && hh > 130) { hh -= 20; set(); }
+}
+
 function renderTasks() {
+  showTpic();
   const cols = DEPS.map((d) => ({ key: d.k, n: d.n, items: [] }));
   for (const t of store.items().filter(taskVisible)) {
     const name = depName(t);
@@ -442,7 +475,7 @@ addEventListener('hashchange', () => location.reload());
 
 /* ---------- go ---------- */
 const topic = readTopic();
-const redraw = () => { quoteShown = eomPageKey = undefined; draw(); };
+const redraw = () => { quoteShown = eomPageKey = tpicKey = undefined; draw(); };
 document.fonts?.ready.then(redraw);
 document.fonts?.addEventListener?.('loadingdone', redraw);
 if (!topic) {

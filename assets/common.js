@@ -123,13 +123,20 @@ export const byTime = (a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : (toMin(a.t) ??
 const S = (v, n) => v === undefined || (typeof v === 'string' && v.length <= n);
 export const MAXP = 12; // photo pieces
 export const THEMES = ['dark', 'light', 'auto'];
+// Photos travel as a head item (eom / tpic) plus pieces (eom-0… / tpic-0…).
+const PIECE = { eomc: /^eom-\d\d?$/, tpicc: /^tpic-\d\d?$/ };
+const HEAD_OF = { eomc: 'eom', tpicc: 'tpic' };
+const dim = (v) => v === undefined || (Number.isInteger(v) && v >= 1 && v <= 4000);
+// One-of-a-kind items that stay until changed (not tied to a day).
+const FIXED = new Set(['eom', 'eomc', 'eomt', 'cfg', 'tpic', 'tpicc', 'tpict']);
 function valid(it) {
   if (!it || typeof it.id !== 'string' || it.id.length > 40 || typeof it.v !== 'number') return false;
-  if (it.x === 'eom') return it.id === 'eom' && (!!it.del || (typeof it.k === 'string' && it.k.length <= 24 && Number.isInteger(it.n) && it.n >= 1 && it.n <= MAXP && /^image\/(webp|jpeg|png)$/.test(it.mt)));
-  if (it.x === 'eomc') return /^eom-\d\d?$/.test(it.id) && Number.isInteger(it.i) && it.i >= 0 && it.i < MAXP && typeof it.of === 'string' && it.of.length <= 24
+  if (it.x === 'eom' || it.x === 'tpic') return it.id === it.x && (!!it.del || (typeof it.k === 'string' && it.k.length <= 24 && Number.isInteger(it.n) && it.n >= 1 && it.n <= MAXP && /^image\/(webp|jpeg|png)$/.test(it.mt) && dim(it.w) && dim(it.h)));
+  if (PIECE[it.x]) return PIECE[it.x].test(it.id) && Number.isInteger(it.i) && it.i >= 0 && it.i < MAXP && typeof it.of === 'string' && it.of.length <= 24
     && typeof it.b === 'string' && it.b.length <= 3000 && /^[A-Za-z0-9+/=]*$/.test(it.b);
   if (it.x === 'quote') return it.id === 'quote' && (!!it.del || (typeof it.q === 'string' && it.q.length >= 1 && it.q.length <= 200 && S(it.by, 60)));
   if (it.x === 'eomt') return it.id === 'eomt' && (!!it.del || (S(it.nm, 40) && S(it.msg, 300) && !!(it.nm || it.msg)));
+  if (it.x === 'tpict') return it.id === 'tpict' && (!!it.del || (S(it.ti, 60) && S(it.msg, 300) && !!(it.ti || it.msg)));
   if (it.x === 'cfg') return it.id === 'cfg' && THEMES.includes(it.th);
   if (it.x && !isTask(it)) return false;
   if (isTask(it)) return typeof it.dep === 'string' && it.dep.length <= 20 && S(it.dn, 40) && typeof it.ti === 'string' && S(it.ti, 200)
@@ -139,7 +146,7 @@ function valid(it) {
 }
 // Still worth holding on to locally?
 function keep(it, today) {
-  if (it.x === 'eom' || it.x === 'eomc' || it.x === 'eomt' || it.x === 'cfg') return true;
+  if (FIXED.has(it.x)) return true;
   if (it.x === 'quote') return now(it.v).date >= addDays(today, -1); // a written quote is for its own day
   if (isTask(it)) {
     const age = Date.now() - it.v;
@@ -151,7 +158,7 @@ function keep(it, today) {
 // Still worth keeping alive on ntfy?
 function refresh(it, today) {
   if (it.x === 'quote') return now(it.v).date >= today;
-  if (it.x === 'eom' || it.x === 'eomc' || it.x === 'eomt' || it.x === 'cfg') return true; // pieces of an older photo are skipped in keepalive
+  if (FIXED.has(it.x)) return true; // pieces of an older photo are skipped in keepalive
   if (isTask(it)) return it.del ? Date.now() - it.v < 14 * DAY : keep(it, today);
   return it.d >= today;
 }
@@ -261,8 +268,7 @@ export class Store {
     try {
       await new Promise((r) => setTimeout(r, 3000 + Math.random() * 25000)); // let another open screen go first
       const today = now().date, cutoff = Date.now() / 1000 + 4 * 3600;
-      const eom = this.map.get('eom');
-      const current = (e) => e.it.x !== 'eomc' || (eom && !eom.it.del && e.it.of === eom.it.k);
+      const current = (e) => { const hd = HEAD_OF[e.it.x] && this.map.get(HEAD_OF[e.it.x]); return !HEAD_OF[e.it.x] || (hd && !hd.it.del && e.it.of === hd.it.k); };
       const due = [...this.map.values()].filter((e) => refresh(e.it, today) && current(e) && (!e.exp || e.exp < cutoff) && !this.queue.some((q) => q.includes(e.raw)));
       let pack = [], size = 0;
       const out = () => { if (pack.length) this.queue.push(pack.length === 1 ? pack[0] : `{"b":[${pack.join(',')}]}`); pack = []; size = 0; };
@@ -301,17 +307,30 @@ export function themeNow(store) {
   return h >= 6 && h < 18 ? 'light' : 'dark';
 }
 
-// The employee-of-the-month photo travels as a few signed pieces; null until all of them are here.
-export function eomPhoto(store) {
-  const e = store.map.get('eom');
+// A photo travels as a few signed pieces; null until all of them are here.
+function photoOf(store, head) {
+  const e = store.map.get(head);
   if (!e || e.it.del) return null;
   const parts = [];
   for (let i = 0; i < e.it.n; i++) {
-    const c = store.map.get('eom-' + i);
+    const c = store.map.get(head + '-' + i);
     if (!c || c.it.of !== e.it.k) return null;
     parts.push(c.it.b);
   }
   return `data:${e.it.mt};base64,${parts.join('')}`;
+}
+export const eomPhoto = (store) => photoOf(store, 'eom');
+
+// The picture in the right corner of the tasks page: photo + title above it + words under it.
+export function tpicPhoto(store) {
+  const src = photoOf(store, 'tpic');
+  if (!src) return null;
+  const it = store.map.get('tpic').it;
+  return { src, w: it.w || 1, h: it.h || 1 };
+}
+export function tpicText(store) {
+  const e = store.map.get('tpict');
+  return e && !e.it.del ? e.it : null;
 }
 
 /* ---------- pairing a TV with a short code ---------- */

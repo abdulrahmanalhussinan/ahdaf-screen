@@ -28,6 +28,24 @@
     <button type="button" data-t="tasks">المهام</button>
   </nav>
 
+  <section class="card eomc" id="tpCard" data-tab="tasks" hidden>
+    <div class="card-h"><h2>صورة في صفحة المهام</h2></div>
+    <div class="eom-row">
+      <div class="eom-ph sq" id="tpPh"><img id="tpImg" alt="" hidden><span id="tpNone">ما فيه صورة</span></div>
+      <div class="eom-act">
+        <p class="help">تطلع في الزاوية اليمين من صفحة المهام على الشاشة: العنوان فوق، وتحته الصورة، وتحتها الكلام.</p>
+        <label class="primary sm up" for="tpFile">أضف صورة</label>
+        <input id="tpFile" type="file" accept="image/*" hidden>
+        <button class="link" id="tpDel" type="button" hidden>شيل الصورة</button>
+      </div>
+    </div>
+    <div class="f eom-f"><label for="tpTi">العنوان</label>
+      <input id="tpTi" class="in" maxlength="60" autocomplete="off" placeholder="مثلًا: مبروك للفريق"></div>
+    <div class="f"><label for="tpMsg">الكلام تحت الصورة</label>
+      <textarea id="tpMsg" class="in" rows="3" maxlength="220" placeholder="اكتب الكلام اللي يطلع تحت الصورة"></textarea></div>
+    <button class="primary" id="tpSave" type="button">انشر العنوان والكلام</button>
+  </section>
+
   <section class="card" id="tform" data-tab="tasks" hidden>
     <div class="card-h"><h2 id="tftitle">مهمة جديدة</h2><button class="link" id="tcancel" type="button" hidden>إلغاء التعديل</button></div>
     <div class="f"><label>القسم</label><div class="chips" id="deps"></div>
