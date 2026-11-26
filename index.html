@@ -43,15 +43,11 @@
   </div>
 
   <div class="view" id="vTasks" hidden>
-    <aside class="tpic" id="tpic" hidden>
-      <h3 id="tpicTi"></h3>
-      <div class="tpic-ph" id="tpicPh"><img id="tpicImg" alt=""></div>
-      <p id="tpicMsg"></p>
-    </aside>
     <div class="board" id="board"></div>
   </div>
 
   <button class="switch" id="switch" type="button"></button>
+  <button class="switch att" id="attBtn" type="button" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg><span>المرفق</span></button>
   <div class="status" id="status" hidden></div>
   <div class="hint" id="hint">اضغط في أي مكان لملء الشاشة</div>
 
@@ -68,6 +64,20 @@
       </div>
     </div>
     <button class="switch" id="eomBack" type="button"></button>
+  </section>
+
+  <section id="attPage" hidden>
+    <img class="eomp-mark on-dark" src="assets/mark-white.svg" alt=""><img class="eomp-mark on-light" src="assets/mark.svg" alt="">
+    <div class="eomp-top"><img class="logo on-dark" src="assets/logo-white.svg" alt="أهداف"><img class="logo on-light" src="assets/logo.svg" alt="أهداف"></div>
+    <div class="attp-in" id="attIn">
+      <div class="attp-ph" id="attPh"><img id="attBig" alt=""></div>
+      <div class="eomp-tx" id="attTx">
+        <h1 id="attTi"></h1>
+        <div class="eomp-rule" id="attRule"></div>
+        <p id="attMsg"></p>
+      </div>
+    </div>
+    <button class="switch" id="attBack" type="button"></button>
   </section>
 
   <div id="pair" hidden>

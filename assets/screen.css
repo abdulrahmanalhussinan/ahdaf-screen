@@ -172,19 +172,12 @@ bdi{unicode-bidi:isolate}
 @keyframes prog{to{transform:scaleX(1)}}
 .switch:hover,.switch:focus-visible{background:var(--acc);color:var(--on-acc);outline:none}
 
-/* the picture card in the right corner of the tasks page (only when something is set) */
-#vTasks{flex-direction:row;gap:20px}
-.tpic{flex:none;width:240px;min-height:0;border-radius:30px;background:var(--card);border:1px solid var(--line);padding:20px 18px 18px;
-  display:flex;flex-direction:column;align-items:stretch;overflow:hidden;transition:background-color .8s,border-color .8s}
-.tpic>*{flex:none}
-.tpic h3{margin:0 0 12px;font-family:var(--display);font-weight:700;font-size:30px;line-height:1.5;padding-bottom:.12em;color:var(--text);overflow-wrap:anywhere;text-wrap:balance}
-.tpic-ph{display:flex;justify-content:center}
-.tpic-ph img{display:block;border-radius:20px;border:3px solid var(--acc);box-shadow:0 0 0 5px var(--chip);object-fit:cover;background:var(--ink)}
-.tpic p{margin:16px 0 0;font-size:24px;font-weight:500;line-height:1.65;padding-bottom:.2em;color:var(--sub);overflow-wrap:anywhere}
-.tpic h3[hidden]+.tpic-ph{margin-top:6px}
+/* «المرفق»: the same pill as the page switch, mirrored to the bottom right */
+.switch.att{left:auto;right:64px}
+.has-att .status{right:250px}
 
 /* tasks board: إدارة المشاريع first (right), the other departments to its left */
-.board{flex:1;min-width:0;min-height:0;display:grid;grid-auto-flow:column;grid-template-columns:1.35fr;grid-auto-columns:1fr;gap:20px}
+.board{flex:1;min-height:0;display:grid;grid-auto-flow:column;grid-template-columns:1.35fr;grid-auto-columns:1fr;gap:20px}
 .dep{min-width:0;min-height:0;border-radius:30px;background:var(--card);border:1px solid var(--line);padding:20px 18px 14px;display:flex;flex-direction:column;overflow:hidden}
 .dep.main{background:var(--ink);border-color:transparent;color:#fff}
 .dep>*{flex:none}
@@ -228,11 +221,11 @@ bdi{unicode-bidi:isolate}
 .status.off::before{background:#FF7A7A}
 .hint{position:absolute;right:50%;transform:translateX(50%);bottom:12px;font-size:20px;color:var(--muted);transition:opacity .6s}
 
-/* full pages over the board: employee of the month, pairing */
-.eom-on .top,.eom-on .view,.eom-on #switch,.pairing .top,.pairing .view,.pairing #switch{visibility:hidden}
+/* full pages over the board: employee of the month, «المرفق», pairing */
+.page-on .top,.page-on .view,.page-on #switch,.page-on #attBtn,.pairing .top,.pairing .view,.pairing #switch,.pairing #attBtn{visibility:hidden}
 
-/* employee of the month page */
-#eomPage{position:absolute;inset:0;padding:52px 96px 86px;display:flex;flex-direction:column;animation:fadeUp .7s cubic-bezier(.2,.7,.2,1) both}
+/* employee of the month page (and «المرفق», which uses the same frame) */
+#eomPage,#attPage{position:absolute;inset:0;padding:52px 96px 86px;display:flex;flex-direction:column;animation:fadeUp .7s cubic-bezier(.2,.7,.2,1) both}
 .eomp-top{display:flex;align-items:center;justify-content:space-between;height:80px;flex:none}
 .eomp-top img.logo{height:62px;display:block}
 .eomp-in{flex:1;min-height:0;display:grid;grid-template-columns:560px 1fr;gap:110px;align-items:center}
@@ -250,8 +243,15 @@ bdi{unicode-bidi:isolate}
 #eomMsg{margin:0;font-size:46px;font-weight:500;line-height:1.75;color:var(--sub);max-width:1040px;
   display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;padding:.06em 0 .22em}
 .eomp-mark{position:absolute;left:-130px;bottom:-170px;width:760px;opacity:.05;pointer-events:none}
-#eomBack{bottom:24px}
+#eomBack,#attBack{bottom:24px}
 
+/* «المرفق» page: the photo keeps its own shape (sized in screen.js), title and words beside it */
+.attp-in{flex:1;min-height:0;display:grid;grid-template-columns:auto 1fr;gap:110px;align-items:center}
+.attp-in.solo{grid-template-columns:1fr;justify-items:center}
+.attp-in.solo .eomp-tx{align-items:center;text-align:center}
+.attp-ph img{display:block;border-radius:40px;border:10px solid var(--acc);box-shadow:0 0 0 24px var(--chip);background:var(--ink);object-fit:cover}
+#attTi{margin:0;font-family:var(--display);font-weight:700;font-size:120px;line-height:1.45;padding:0 0 .14em;color:var(--text);max-width:100%;overflow-wrap:anywhere;text-wrap:balance}
+#attMsg{margin:0;font-size:46px;font-weight:500;line-height:1.75;color:var(--sub);max-width:1040px;overflow-wrap:anywhere;padding:.06em 0 .22em}
 /* pairing */
 #pair{position:absolute;inset:0;display:grid;grid-template-columns:1fr 520px;gap:80px;align-items:center;padding:100px 140px}
 #pair img.logo{height:70px}

@@ -121,22 +121,22 @@ export const byTime = (a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : (toMin(a.t) ??
 
 /* ---------- items ---------- */
 const S = (v, n) => v === undefined || (typeof v === 'string' && v.length <= n);
-export const MAXP = 12; // photo pieces
+export const MAXP = 16; // photo pieces (the employee photo still uses at most 12)
 export const THEMES = ['dark', 'light', 'auto'];
-// Photos travel as a head item (eom / tpic) plus pieces (eom-0… / tpic-0…).
-const PIECE = { eomc: /^eom-\d\d?$/, tpicc: /^tpic-\d\d?$/ };
-const HEAD_OF = { eomc: 'eom', tpicc: 'tpic' };
+// Photos travel as a head item (eom / att) plus pieces (eom-0… / att-0…).
+const PIECE = { eomc: /^eom-\d\d?$/, attc: /^att-\d\d?$/ };
+const HEAD_OF = { eomc: 'eom', attc: 'att' };
 const dim = (v) => v === undefined || (Number.isInteger(v) && v >= 1 && v <= 4000);
 // One-of-a-kind items that stay until changed (not tied to a day).
-const FIXED = new Set(['eom', 'eomc', 'eomt', 'cfg', 'tpic', 'tpicc', 'tpict']);
+const FIXED = new Set(['eom', 'eomc', 'eomt', 'cfg', 'att', 'attc', 'attt']);
 function valid(it) {
   if (!it || typeof it.id !== 'string' || it.id.length > 40 || typeof it.v !== 'number') return false;
-  if (it.x === 'eom' || it.x === 'tpic') return it.id === it.x && (!!it.del || (typeof it.k === 'string' && it.k.length <= 24 && Number.isInteger(it.n) && it.n >= 1 && it.n <= MAXP && /^image\/(webp|jpeg|png)$/.test(it.mt) && dim(it.w) && dim(it.h)));
+  if (it.x === 'eom' || it.x === 'att') return it.id === it.x && (!!it.del || (typeof it.k === 'string' && it.k.length <= 24 && Number.isInteger(it.n) && it.n >= 1 && it.n <= MAXP && /^image\/(webp|jpeg|png)$/.test(it.mt) && dim(it.w) && dim(it.h)));
   if (PIECE[it.x]) return PIECE[it.x].test(it.id) && Number.isInteger(it.i) && it.i >= 0 && it.i < MAXP && typeof it.of === 'string' && it.of.length <= 24
     && typeof it.b === 'string' && it.b.length <= 3000 && /^[A-Za-z0-9+/=]*$/.test(it.b);
   if (it.x === 'quote') return it.id === 'quote' && (!!it.del || (typeof it.q === 'string' && it.q.length >= 1 && it.q.length <= 200 && S(it.by, 60)));
   if (it.x === 'eomt') return it.id === 'eomt' && (!!it.del || (S(it.nm, 40) && S(it.msg, 300) && !!(it.nm || it.msg)));
-  if (it.x === 'tpict') return it.id === 'tpict' && (!!it.del || (S(it.ti, 60) && S(it.msg, 300) && !!(it.ti || it.msg)));
+  if (it.x === 'attt') return it.id === 'attt' && (!!it.del || (S(it.ti, 60) && S(it.msg, 300) && !!(it.ti || it.msg)));
   if (it.x === 'cfg') return it.id === 'cfg' && THEMES.includes(it.th);
   if (it.x && !isTask(it)) return false;
   if (isTask(it)) return typeof it.dep === 'string' && it.dep.length <= 20 && S(it.dn, 40) && typeof it.ti === 'string' && S(it.ti, 200)
@@ -321,15 +321,15 @@ function photoOf(store, head) {
 }
 export const eomPhoto = (store) => photoOf(store, 'eom');
 
-// The picture in the right corner of the tasks page: photo + title above it + words under it.
-export function tpicPhoto(store) {
-  const src = photoOf(store, 'tpic');
+// «المرفق»: a photo with a title and words, opened from the button at the bottom right of the screen.
+export function attPhoto(store) {
+  const src = photoOf(store, 'att');
   if (!src) return null;
-  const it = store.map.get('tpic').it;
+  const it = store.map.get('att').it;
   return { src, w: it.w || 1, h: it.h || 1 };
 }
-export function tpicText(store) {
-  const e = store.map.get('tpict');
+export function attText(store) {
+  const e = store.map.get('attt');
   return e && !e.it.del ? e.it : null;
 }
 

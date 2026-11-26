@@ -1,5 +1,5 @@
 import { Store, ls, esc, okTopic, now, addDays, toMin, clock, fmtT, weekday, dayMonth, fullDate, hijri, dayLabel,
-  durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, tpicPhoto, tpicText, quoteOf, themeNow } from './common.js';
+  durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, attPhoto, attText, quoteOf, themeNow } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -43,7 +43,7 @@ function tick() {
   $('hdate').textContent = hijri(n.date);
   if (n.min !== lastMin || n.sec % 20 === 0) { lastMin = n.min; draw(); }
   if (store) {
-    if (eomOpen) { if (Date.now() >= eomUntil) closeEom(); }
+    if (page) { if (Date.now() >= pageUntil) closePage(); }
     else if (Date.now() >= nextSwitch) setView(view === 'tasks' ? 'sched' : 'tasks', true);
   }
   // fresh page once a night so updates to the screen itself arrive
@@ -83,7 +83,7 @@ $('switch').addEventListener('click', () => setView(view === 'tasks' ? 'sched' :
 function draw() {
   applyTheme();
   if (!store) return;
-  showEom(); showQuote(); showEomPage();
+  showEom(); showAtt(); showQuote(); showEomPage(); showAttPage();
   (view === 'tasks' ? renderTasks : render)();
 }
 
@@ -145,32 +145,36 @@ const lines = (() => {
   return { color(th) { rgb = th === 'light' ? '76,1,146' : '198,160,255'; amp = th === 'light' ? .8 : 1; if (g && still) paint(0); } };
 })();
 
-/* ---------- employee of the month: a full page when the photo is clicked ---------- */
-let eomOpen = false, eomUntil = 0, eomPageKey;
-function openEom() {
-  if (!store || eomOpen) return;
-  eomOpen = true;
-  eomUntil = Date.now() + ROTATE;
-  eomPageKey = null;
-  stage.classList.add('eom-on');
-  $('eomPage').hidden = false;
-  $('eomBack').innerHTML = `<i class="prog" style="--secs:${ROTATE / 1000}s"></i>${ICON.back}<span>رجوع</span>`;
-  showEomPage();
+/* ---------- full pages over the board: employee of the month (photo click) and «المرفق» (corner button) ---------- */
+// each stays 30 seconds, then the board comes back
+let page = null, pageUntil = 0, eomPageKey, attPageKey;
+const PAGES = { eom: { el: 'eomPage', back: 'eomBack', show: () => showEomPage() }, att: { el: 'attPage', back: 'attBack', show: () => showAttPage() } };
+function openPage(p) {
+  if (!store || page || (p === 'att' && !hasAtt())) return;
+  page = p;
+  pageUntil = Date.now() + ROTATE;
+  eomPageKey = attPageKey = null;
+  stage.classList.add('page-on');
+  $(PAGES[p].el).hidden = false;
+  $(PAGES[p].back).innerHTML = `<i class="prog" style="--secs:${ROTATE / 1000}s"></i>${ICON.back}<span>رجوع</span>`;
+  PAGES[p].show();
 }
-function closeEom() {
-  if (!eomOpen) return;
-  eomOpen = false;
-  stage.classList.remove('eom-on');
-  $('eomPage').hidden = true;
+function closePage() {
+  if (!page) return;
+  $(PAGES[page].el).hidden = true;
+  page = null;
+  stage.classList.remove('page-on');
   setView(view, true);
 }
-$('eomBtn').addEventListener('click', openEom);
-$('eomBtn').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') openEom(); });
-$('eomBack').addEventListener('click', closeEom);
-addEventListener('keydown', (e) => { if (e.key === 'Escape') closeEom(); });
+$('eomBtn').addEventListener('click', () => openPage('eom'));
+$('eomBtn').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') openPage('eom'); });
+$('attBtn').addEventListener('click', () => openPage('att'));
+$('eomBack').addEventListener('click', closePage);
+$('attBack').addEventListener('click', closePage);
+addEventListener('keydown', (e) => { if (e.key === 'Escape') closePage(); });
 
 function showEomPage() {
-  if (!eomOpen) return;
+  if (page !== 'eom') return;
   const src = eomPhoto(store), t = eomText(store) || {};
   const key = [src ? src.length + src.slice(-32) : '', t.nm, t.msg].join('|');
   if (key === eomPageKey) return;
@@ -222,40 +226,46 @@ function showEom() {
   if (src) $('eomImg').src = src;
 }
 
-/* the picture in the right corner of the tasks page: title, photo, words under it */
-const TPIC_W = 200; // photo box inside the card (the employee photo is 100, this is a bit bigger)
-let tpicKey;
-function showTpic() {
-  const ph = tpicPhoto(store), t = tpicText(store) || {};
+/* «المرفق»: a button at the bottom right, only when something is attached */
+const hasAtt = () => !!store && (!!attPhoto(store) || !!attText(store));
+function showAtt() {
+  const on = hasAtt();
+  $('attBtn').hidden = !on;
+  stage.classList.toggle('has-att', on);
+  if (!on && page === 'att') closePage();
+}
+
+// the page it opens: the photo in its own shape (a little bigger than the employee photo), the title and the words beside it
+const ATT_W = 640, ATT_H = 680;
+function showAttPage() {
+  if (page !== 'att') return;
+  const ph = attPhoto(store), t = attText(store) || {};
   const key = [ph ? ph.src.length + ph.src.slice(-32) : '', t.ti, t.msg].join('|');
-  if (key === tpicKey) return;
-  tpicKey = key;
-  const box = $('tpic'), ti = $('tpicTi'), msg = $('tpicMsg'), img = $('tpicImg');
-  box.hidden = !ph && !t.ti && !t.msg;
-  if (box.hidden) return;
-  ti.textContent = t.ti || ''; ti.hidden = !t.ti;
-  msg.textContent = t.msg || ''; msg.hidden = !t.msg;
-  $('tpicPh').hidden = !ph;
-  if (ph) img.src = ph.src;
-  // the photo keeps its own shape; its box is sized here so the text can be fitted right away
-  const setPhoto = (maxH) => {
-    if (!ph) return;
-    const s = Math.min(TPIC_W / ph.w, maxH / ph.h);
+  if (key === attPageKey) return;
+  attPageKey = key;
+  const inn = $('attIn'), tx = $('attTx'), ti = $('attTi'), msg = $('attMsg'), img = $('attBig');
+  $('attPh').hidden = !ph;
+  tx.hidden = !t.ti && !t.msg;
+  inn.classList.toggle('solo', !ph || tx.hidden);
+  if (ph) {
+    img.src = ph.src;
+    const s = Math.min(ATT_W / ph.w, ATT_H / ph.h);
     img.style.width = Math.round(ph.w * s) + 'px';
     img.style.height = Math.round(ph.h * s) + 'px';
-  };
-  const over = () => box.scrollHeight > box.clientHeight + 1;
-  let a = 30, b = 24, hh = 210;
-  const set = () => { ti.style.fontSize = a + 'px'; msg.style.fontSize = b + 'px'; setPhoto(hh); };
+  }
+  ti.textContent = t.ti || ''; ti.hidden = !t.ti;
+  msg.textContent = t.msg || ''; msg.hidden = !t.msg;
+  $('attRule').hidden = !(t.ti && t.msg);
+  // big title, smaller only if it has to be; then the words. Nothing is cut off.
+  const over = () => tx.scrollHeight > inn.clientHeight + 1;
+  let a = 120, b = 46;
+  const set = () => { ti.style.fontSize = a + 'px'; msg.style.fontSize = b + 'px'; };
   set();
-  // long words get smaller before the title does, and the photo gives up height last
-  while (over() && b > 17) { b -= 1; set(); }
-  while (over() && a > 22) { a -= 2; set(); }
-  while (over() && hh > 130) { hh -= 20; set(); }
+  while (over() && a > 72) { a -= 6; set(); }
+  while (over() && b > 28) { b -= 2; set(); }
 }
 
 function renderTasks() {
-  showTpic();
   const cols = DEPS.map((d) => ({ key: d.k, n: d.n, items: [] }));
   for (const t of store.items().filter(taskVisible)) {
     const name = depName(t);
@@ -475,7 +485,7 @@ addEventListener('hashchange', () => location.reload());
 
 /* ---------- go ---------- */
 const topic = readTopic();
-const redraw = () => { quoteShown = eomPageKey = tpicKey = undefined; draw(); };
+const redraw = () => { quoteShown = eomPageKey = attPageKey = undefined; draw(); };
 document.fonts?.ready.then(redraw);
 document.fonts?.addEventListener?.('loadingdone', redraw);
 if (!topic) {
