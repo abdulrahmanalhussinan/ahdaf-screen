@@ -1,5 +1,6 @@
 import { Store, ls, esc, okTopic, now, addDays, toMin, clock, fmtT, weekday, dayMonth, fullDate, hijri, dayLabel,
-  durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, attPhoto, attText, quoteOf, themeNow } from './common.js';
+  durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, attPhoto, attText, quoteOf, themeNow,
+  verify, attVideo, videoDB, videoPeerId, VSLOTS, sha256hex } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -9,6 +10,8 @@ const ICON = {
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12.5l5 5L20 6.5"/></svg>',
   tasks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1.2 1.2L7 5M3.5 12l1.2 1.2L7 11M3.5 18l1.2 1.2L7 17"/></svg>',
   cal: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15.5" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
+  snd: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>',
   back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>',
 };
 const FIT = 6; // tasks a department column should always have room for
@@ -171,7 +174,7 @@ function openPage(p) {
 function closePage() {
   if (!page) return;
   $(PAGES[page].el).hidden = true;
-  if (page === 'att') pageInLink(null);
+  if (page === 'att') { pageInLink(null); stopVid(); }
   page = null;
   stage.classList.remove('page-on');
   setView(view, true);
@@ -237,7 +240,7 @@ function showEom() {
 }
 
 /* «المرفق»: a button at the bottom right, only when something is attached */
-const hasAtt = () => !!store && (!!attPhoto(store) || !!attText(store));
+const hasAtt = () => !!store && (!!vid || !!attPhoto(store) || !!attText(store));
 function showAtt() {
   const on = hasAtt();
   $('attBtn').hidden = !on;
@@ -252,9 +255,14 @@ const ATT_W = 640, ATT_H = 680;
 function showAttPage() {
   if (page !== 'att') return;
   const ph = attPhoto(store), t = attText(store) || {};
-  const key = [ph ? ph.src.length + ph.src.slice(-32) : '', t.ti, t.msg].join('|');
+  const key = [vid ? vid.hs : '', ph ? ph.src.length + ph.src.slice(-32) : '', t.ti, t.msg].join('|');
   if (key === attPageKey) return;
   attPageKey = key;
+  // a video, when there is one saved here, takes the whole page instead of the photo and words
+  $('attPage').classList.toggle('vid', !!vid);
+  $('attSnd').hidden = !vid;
+  if (vid) return playVid();
+  stopVid();
   const inn = $('attIn'), tx = $('attTx'), ti = $('attTi'), msg = $('attMsg'), img = $('attBig');
   $('attPh').hidden = !ph;
   tx.hidden = !t.ti && !t.msg;
@@ -275,6 +283,126 @@ function showAttPage() {
   set();
   while (over() && a > 72) { a -= 6; set(); }
   while (over() && b > 28) { b -= 2; set(); }
+}
+
+/* ---------- «المرفق» video ----------
+   The panel sends the file straight to this screen (PeerJS). It is kept here in IndexedDB, and only
+   played if its SHA-256 matches the signed «attv» item, so nobody else can put a video on the screen. */
+let vdb = null, vid = null, vidLoading = null, vidMuted = false;
+const playable = (blob) => (blob.type === 'video/quicktime' ? new Blob([blob], { type: 'video/mp4' }) : blob);
+async function syncVideo() {
+  if (!store || !vdb) return;
+  const want = attVideo(store);
+  const drop = () => { if (vid) { URL.revokeObjectURL(vid.url); vid = null; draw(); } };
+  if (!want) { drop(); if (store.map.get('attv')) vdb.clear(); return; }
+  if ((vid && vid.hs === want.hs) || vidLoading === want.hs) return;
+  vidLoading = want.hs;
+  const saved = await vdb.get();
+  vidLoading = null;
+  if (attVideo(store)?.hs !== want.hs) return;
+  if (!saved || saved.hs !== want.hs) return; // the new one isn't here yet: keep showing the old one till it arrives
+  if (!saved.blob) return drop(); // here, but this screen can't play it
+  if (vid) URL.revokeObjectURL(vid.url);
+  vid = { hs: want.hs, url: URL.createObjectURL(playable(saved.blob)) };
+  draw();
+}
+function sndLabel() {
+  const v = $('attVid');
+  $('attSnd').innerHTML = v.muted ? `${ICON.mute}<span>شغّل الصوت</span>` : `${ICON.snd}<span>اكتم الصوت</span>`;
+}
+function playVid() {
+  const v = $('attVid');
+  if (v.dataset.hs !== vid.hs) { v.src = vid.url; v.dataset.hs = vid.hs; }
+  v.muted = vidMuted;
+  sndLabel();
+  // with sound when someone pressed «المرفق»; a browser that won't allow that (e.g. after a reload) plays it muted
+  v.play().catch(() => { v.muted = true; sndLabel(); v.play().catch(() => {}); });
+}
+function stopVid() {
+  const v = $('attVid');
+  if (!v.paused) v.pause();
+  if (v.dataset.hs) { try { v.currentTime = 0; } catch {} }
+  if (!vid && v.dataset.hs) { v.removeAttribute('src'); delete v.dataset.hs; v.load(); }
+}
+$('attSnd').addEventListener('click', (e) => {
+  e.stopPropagation();
+  const v = $('attVid');
+  v.muted = vidMuted = !v.muted;
+  if (v.paused) v.play().catch(() => {});
+  sndLabel();
+});
+
+// can this screen show it? (an iPhone HEVC clip, for one, won't play on every TV)
+function canPlay(blob) {
+  return new Promise((res) => {
+    const v = document.createElement('video');
+    const u = URL.createObjectURL(playable(blob));
+    const done = (ok) => { clearTimeout(t); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(u); res(ok); };
+    const t = setTimeout(() => done(false), 10000);
+    v.muted = true; v.preload = 'auto';
+    v.onloadeddata = () => done(v.videoWidth > 0);
+    v.onerror = () => done(false);
+    v.src = u;
+  });
+}
+
+// listen for the panel: one of VSLOTS peer ids per board, the first one free
+function videoReceiver(topic) {
+  if (!window.Peer || !vdb) return;
+  let slot = 1, tries = 0, peer = null;
+  const start = async () => {
+    const p = (peer = new Peer(await videoPeerId(topic, slot)));
+    p.on('connection', takeVideo);
+    p.on('error', (e) => {
+      if (e.type === 'unavailable-id') {
+        p.destroy();
+        slot = (slot % VSLOTS) + 1;
+        setTimeout(start, ++tries % VSLOTS ? 1500 : 60e3); // all taken: try again in a minute
+      }
+    });
+  };
+  start();
+  // signalling dropped (Wi-Fi blip, server restart): come back by itself
+  setInterval(() => { if (!peer) return; if (peer.destroyed) { tries = 0; start(); } else if (peer.disconnected) peer.reconnect(); }, 30e3);
+}
+function takeVideo(conn) {
+  let want = null, parts = [], got = 0, mark = 0;
+  const say = (m) => { try { conn.send(JSON.stringify(m)); } catch {} };
+  conn.on('data', async (d) => {
+    if (typeof d !== 'string') {
+      if (!want) return;
+      got += d.byteLength ?? d.size ?? 0;
+      if (got > want.sz) { want = null; parts = []; return say({ t: 'bad' }); }
+      parts.push(d);
+      if (got - mark >= 1 << 20) { mark = got; say({ t: 'got', n: got }); }
+      return;
+    }
+    let m;
+    try { m = JSON.parse(d); } catch { return; }
+    if (m.t === 'hi' && typeof m.raw === 'string') {
+      let env, it;
+      try { env = JSON.parse(m.raw); it = JSON.parse(env.p); } catch { return say({ t: 'no' }); }
+      if (!(await verify(env.p, env.s)) || it.x !== 'attv' || it.del) return say({ t: 'no' });
+      await store.take(env); // the signed item may get here before ntfy brings it
+      if (attVideo(store)?.hs !== it.hs) return say({ t: 'old' });
+      const saved = await vdb.get();
+      if (saved && saved.hs === it.hs) { syncVideo(); return say({ t: 'have', play: !!saved.blob }); }
+      want = it; parts = []; got = mark = 0;
+      return say({ t: 'send' });
+    }
+    if (m.t === 'end' && want) {
+      const it = want;
+      want = null;
+      const blob = new Blob(parts, { type: it.mt });
+      parts = [];
+      if (blob.size !== it.sz || (await sha256hex(await blob.arrayBuffer())) !== it.hs) return say({ t: 'bad' });
+      // one this screen can't play is remembered as such (so it isn't sent again) but not shown
+      const play = await canPlay(blob);
+      try { await vdb.put({ hs: it.hs, mt: it.mt, blob: play ? blob : null }); } catch { return say({ t: 'full' }); }
+      await syncVideo();
+      say({ t: 'ok', play });
+    }
+  });
 }
 
 function renderTasks() {
@@ -503,9 +631,11 @@ document.fonts?.addEventListener?.('loadingdone', redraw);
 if (!topic) {
   startPairing();
 } else {
-  store = new Store(topic, { onChange: draw, onStatus: setStatus });
+  vdb = window.indexedDB ? videoDB(topic) : null;
+  store = new Store(topic, { onChange: () => { draw(); syncVideo(); }, onStatus: setStatus });
   setView(view);
   store.start();
+  videoReceiver(topic);
 }
 tick();
 setInterval(tick, 1000);

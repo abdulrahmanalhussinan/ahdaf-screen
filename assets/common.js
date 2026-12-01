@@ -128,7 +128,8 @@ const PIECE = { eomc: /^eom-\d\d?$/, attc: /^att-\d\d?$/ };
 const HEAD_OF = { eomc: 'eom', attc: 'att' };
 const dim = (v) => v === undefined || (Number.isInteger(v) && v >= 1 && v <= 4000);
 // One-of-a-kind items that stay until changed (not tied to a day).
-const FIXED = new Set(['eom', 'eomc', 'eomt', 'cfg', 'att', 'attc', 'attt']);
+const FIXED = new Set(['eom', 'eomc', 'eomt', 'cfg', 'att', 'attc', 'attt', 'attv']);
+export const VMAX = 200 * 1024 * 1024; // biggest video the panel sends
 function valid(it) {
   if (!it || typeof it.id !== 'string' || it.id.length > 40 || typeof it.v !== 'number') return false;
   if (it.x === 'eom' || it.x === 'att') return it.id === it.x && (!!it.del || (typeof it.k === 'string' && it.k.length <= 24 && Number.isInteger(it.n) && it.n >= 1 && it.n <= MAXP && /^image\/(webp|jpeg|png)$/.test(it.mt) && dim(it.w) && dim(it.h)));
@@ -137,6 +138,9 @@ function valid(it) {
   if (it.x === 'quote') return it.id === 'quote' && (!!it.del || (typeof it.q === 'string' && it.q.length >= 1 && it.q.length <= 200 && S(it.by, 60)));
   if (it.x === 'eomt') return it.id === 'eomt' && (!!it.del || (S(it.nm, 40) && S(it.msg, 300) && !!(it.nm || it.msg)));
   if (it.x === 'attt') return it.id === 'attt' && (!!it.del || (S(it.ti, 60) && S(it.msg, 300) && !!(it.ti || it.msg)));
+  // «المرفق» video: only its fingerprint travels here; the file itself goes phone → TV directly
+  if (it.x === 'attv') return it.id === 'attv' && (!!it.del || (typeof it.hs === 'string' && /^[0-9a-f]{64}$/.test(it.hs)
+    && Number.isInteger(it.sz) && it.sz > 0 && it.sz <= VMAX && typeof it.mt === 'string' && /^video\/[a-z0-9.+-]{1,40}$/.test(it.mt)));
   if (it.x === 'cfg') return it.id === 'cfg' && THEMES.includes(it.th);
   if (it.x && !isTask(it)) return false;
   if (isTask(it)) return typeof it.dep === 'string' && it.dep.length <= 20 && S(it.dn, 40) && typeof it.ti === 'string' && S(it.ti, 200)
@@ -334,6 +338,46 @@ export function attText(store) {
 }
 
 /* ---------- pairing a TV with a short code ---------- */
+export function attVideo(store) {
+  const e = store && store.map.get('attv');
+  return e && !e.it.del ? e.it : null;
+}
+
+/* ---------- «المرفق» video: sent from the phone straight to the TV (PeerJS), kept on each side in IndexedDB ---------- */
+export async function sha256hex(buf) {
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+// Up to 4 open screens per board, each on its own slot (the TV and, say, a laptop showing the same board)
+export const VSLOTS = 4;
+export async function videoPeerId(topic, slot) {
+  const hx = await sha256hex(new TextEncoder().encode('ahdafscr-video:' + topic));
+  return `ahdafscr-v-${hx.slice(0, 24)}-${slot}`;
+}
+export const VCHUNK = 16 * 1024;
+// one saved video per board: { hs, mt, blob }
+export function videoDB(topic) {
+  let dbp;
+  const open = () => (dbp ||= new Promise((res, rej) => {
+    const r = indexedDB.open('scr-video', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('v');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const run = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('v', mode), req = fn(t.objectStore('v'));
+      t.oncomplete = () => res(req && req.result);
+      t.onerror = t.onabort = () => rej(t.error);
+    });
+  };
+  return {
+    get: () => run('readonly', (st) => st.get(topic)).catch(() => null),
+    put: (v) => run('readwrite', (st) => st.put(v, topic)),
+    clear: () => run('readwrite', (st) => st.delete(topic)).catch(() => {}),
+  };
+}
+
 export async function pairSend(code, topic, sign) {
   const p = JSON.stringify({ t: topic, c: code, v: Date.now() });
   const r = await fetch(`${NTFY}/${PAIR}${code}`, { method: 'POST', body: ascii(JSON.stringify({ p, s: await sign(p) })) });

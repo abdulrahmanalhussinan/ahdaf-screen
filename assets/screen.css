@@ -249,6 +249,14 @@ bdi{unicode-bidi:isolate}
 .attp-in{flex:1;min-height:0;display:grid;grid-template-columns:auto 1fr;gap:110px;align-items:center}
 .attp-in.solo{grid-template-columns:1fr;justify-items:center}
 .attp-in.solo .eomp-tx{align-items:center;text-align:center}
+/* «المرفق» video: the whole screen, nothing over it but «رجوع» and the sound button */
+#attVid{display:none}
+#attPage.vid{padding:0;background:#000;animation:none}
+#attPage.vid>:not(#attVid):not(.switch){display:none}
+#attPage.vid #attVid{display:block;position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+#attPage.vid .switch{background:rgba(10,4,24,.62);border-color:rgba(255,255,255,.22);color:#fff}
+#attPage.vid .switch:hover,#attPage.vid .switch:focus-visible{background:var(--acc);color:var(--on-acc)}
+.switch.snd{left:auto;right:64px;bottom:24px}
 .attp-ph img{display:block;border-radius:40px;border:10px solid var(--acc);box-shadow:0 0 0 24px var(--chip);background:var(--ink);object-fit:cover}
 #attTi{margin:0;font-family:var(--display);font-weight:700;font-size:120px;line-height:1.45;padding:0 0 .14em;color:var(--text);max-width:100%;overflow-wrap:anywhere;text-wrap:balance}
 #attMsg{margin:0;font-size:46px;font-weight:500;line-height:1.75;color:var(--sub);max-width:1040px;overflow-wrap:anywhere;padding:.06em 0 .22em}

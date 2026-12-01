@@ -121,12 +121,25 @@
     <div class="eom-row">
       <div class="eom-ph sq"><img id="attImg" alt="" hidden><span id="attNone">ما فيه صورة</span></div>
       <div class="eom-act">
-        <p class="help">لما تضيف صورة أو عنوان، يطلع زر «المرفق» تحت يمين الشاشة. ولما أحد يضغط عليه تنفتح صفحة فيها الصورة والعنوان والكلام، وتبقى ثابتة لين أحد يضغط «رجوع».</p>
+        <p class="help">لما تضيف صورة أو فيديو أو عنوان، يطلع زر «المرفق» تحت يمين الشاشة. ولما أحد يضغط عليه تنفتح صفحة فيها الصورة والعنوان والكلام، وتبقى ثابتة لين أحد يضغط «رجوع».</p>
         <label class="primary sm up" for="attFile" id="attUp">أضف صورة</label>
         <input id="attFile" type="file" accept="image/*" hidden>
         <button class="link" id="attDel" type="button" hidden>شيل الصورة</button>
       </div>
     </div>
+    <div class="eom-row vrow">
+      <div class="eom-ph sq vph"><video id="attVidPrev" muted playsinline preload="metadata" hidden></video><span id="attVidNone">ما فيه فيديو</span></div>
+      <div class="eom-act">
+        <p class="help">الفيديو يشتغل على الشاشة كاملة لما أحد يضغط «المرفق»، بدال الصورة والكلام. يروح من جوالك للشاشة مباشرة، فخل الشاشة شغالة وقت ما ترسله.</p>
+        <div class="vbtns">
+          <label class="primary sm up" for="attVidFile" id="attVidUp">أضف فيديو</label>
+          <button class="ghost" id="attVidSend" type="button" hidden>أرسله للشاشة</button>
+        </div>
+        <input id="attVidFile" type="file" accept="video/*" hidden>
+        <button class="link" id="attVidDel" type="button" hidden>شيل الفيديو</button>
+      </div>
+    </div>
+    <div class="vprog" id="attVidProg" hidden><div class="vbar"><i id="attVidBar"></i></div><p id="attVidSt"></p></div>
     <div class="f eom-f"><label for="attTiIn">العنوان</label>
       <input id="attTiIn" class="in" maxlength="60" autocomplete="off" placeholder="مثلًا: مبروك للفريق"></div>
     <div class="f"><label for="attMsgIn">الكلام</label>

@@ -1,5 +1,6 @@
 import { Store, TYPES, ls, esc, okTopic, makeSigner, now, addDays, toMin, fromMin, clock, fmtT, weekday, dayMonth,
-  dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, eomText, attPhoto, attText, writtenQuote, autoQuote, themeSetting, MAXP } from './common.js';
+  dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, eomText, attPhoto, attText, writtenQuote, autoQuote, themeSetting, MAXP,
+  attVideo, videoDB, videoPeerId, sha256hex, VSLOTS, VCHUNK, VMAX } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const TIMES = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
@@ -198,6 +199,7 @@ function start() {
   const tasks = taskPanel(() => store, toast);
   const eom = eomPanel(() => store, toast);
   const att = attPanel(() => store, toast);
+  const vidp = attVideoPanel(() => store, toast);
   const quote = quotePanel(() => store, toast);
   const look = themePanel(() => store, toast);
 
@@ -210,7 +212,7 @@ function start() {
   $('tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.t); };
   setTab(ls.get('ed:tab') === 'tasks' ? 'tasks' : 'sched');
 
-  store = new Store(topic, { sign, onChange: () => { renderList(); tasks.list(); eom.show(); att.show(); quote.show(); look.show(); }, onStatus: setStatus });
+  store = new Store(topic, { sign, onChange: () => { renderList(); tasks.list(); eom.show(); att.show(); vidp.show(); quote.show(); look.show(); }, onStatus: setStatus });
   paint();
   tasks.paint();
   store.start();
@@ -516,6 +518,148 @@ function attPanel(getStore, toast) {
     toast(ok ? 'طلع العنوان والكلام في «المرفق» ✓' : 'انحفظ، وبيطلع أول ما يرجع النت');
   };
   return { show };
+}
+
+/* ---------- «المرفق» video: picked on the phone, sent straight to the open screen(s) ---------- */
+function attVideoPanel(getStore, toast) {
+  const db = videoDB(topic);
+  let local = null, shownKey, prevUrl = null, busy = false;
+  const mb = (n) => `${Math.max(1, Math.round(n / 1048576))} ميقا`;
+  const status = (text, frac) => {
+    $('attVidProg').hidden = !text;
+    $('attVidSt').textContent = text || '';
+    $('attVidBar').parentElement.hidden = frac == null;
+    if (frac != null) $('attVidBar').style.width = Math.round(frac * 100) + '%';
+  };
+  async function show() {
+    const cur = attVideo(getStore());
+    const key = cur ? cur.hs : '';
+    if (key === shownKey) return;
+    shownKey = key;
+    if (cur && !(local && local.hs === cur.hs)) { const saved = await db.get(); local = saved && saved.hs === cur.hs ? saved : null; }
+    if (!cur) { if (getStore().map.get('attv')) db.clear(); local = null; }
+    if (prevUrl) { URL.revokeObjectURL(prevUrl); prevUrl = null; }
+    const pv = $('attVidPrev');
+    if (local) { prevUrl = URL.createObjectURL(local.blob); pv.src = prevUrl + '#t=0.1'; } else pv.removeAttribute('src');
+    pv.hidden = !local;
+    $('attVidNone').hidden = !!local;
+    $('attVidNone').textContent = cur ? 'فيه فيديو' : 'ما فيه فيديو';
+    $('attVidDel').hidden = !cur;
+    $('attVidSend').hidden = !local;
+    $('attVidUp').textContent = cur ? 'غيّر الفيديو' : 'أضف فيديو';
+  }
+  $('attVidFile').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file || busy) return;
+    const mt = (file.type || 'video/mp4').toLowerCase();
+    if (!/^video\//.test(mt)) return toast('اختر مقطع فيديو');
+    if (file.size > VMAX) return status(`المقطع ${mb(file.size)}، والحد ${mb(VMAX)}. قصّه أو صدّره بدقة أقل وجرب مرة ثانية`);
+    busy = true;
+    try {
+      status('جاري تجهيز الفيديو…', 0);
+      const hs = await sha256hex(await file.arrayBuffer());
+      local = { hs, mt, blob: file };
+      try { await db.put(local); } catch {} // no room on the phone: still fine for this visit
+      await getStore().publish({ id: 'attv', x: 'attv', hs, sz: file.size, mt });
+      await show();
+      await send();
+    } catch { status('ما قدرت أقرأ الفيديو، جرب مقطع ثاني'); }
+    finally { busy = false; }
+  });
+  $('attVidSend').onclick = async () => { if (busy) return; busy = true; try { await send(); } finally { busy = false; } };
+  $('attVidDel').onclick = async () => {
+    const e = getStore().map.get('attv');
+    if (!e || busy || !confirm('تشيل الفيديو من الشاشة؟')) return;
+    await getStore().publish({ ...e.it, del: 1 });
+    db.clear(); local = null; status('');
+    await show();
+    toast('انشال الفيديو');
+  };
+  async function send() {
+    const e = getStore().map.get('attv');
+    if (!e || e.it.del || !local || local.hs !== e.it.hs) return;
+    status('يدوّر على الشاشة…', 0);
+    let r;
+    try { r = await sendVideo(topic, e.raw, local.blob, (f) => status(f < 1 ? `جاري الإرسال للشاشة ${Math.floor(f * 100)}%` : 'الشاشة تتأكد من الفيديو…', f)); }
+    catch { r = { reached: 0 }; }
+    if (!r.reached) return status('ما لقيت الشاشة. تأكد إنها شغالة وفاتحة رابط الشاشة، والأفضل تكون على نفس الواي فاي، وبعدها اضغط «أرسله للشاشة»');
+    if (r.noPlay) return status('وصل للشاشة، بس الشاشة ما تقدر تشغّل نوع هذا الفيديو. جرب مقطع MP4 (إعداد الكاميرا «الأكثر توافقًا» في الآيفون)');
+    if (r.full) return status('الشاشة ما فيها مساحة للفيديو، جرب مقطع أصغر');
+    status(r.reached > 1 ? `وصل لـ ${r.reached} شاشات ✓ يشتغل لما أحد يضغط «المرفق»` : 'وصل للشاشة ✓ يشتغل لما أحد يضغط «المرفق»');
+  }
+  return { show };
+}
+
+let peerLib;
+const loadPeer = () => (peerLib ||= new Promise((res, rej) => {
+  if (window.Peer) return res();
+  const s = document.createElement('script');
+  s.src = 'assets/peerjs.min.js'; s.onload = res; s.onerror = rej;
+  document.head.append(s);
+}));
+// Find every open screen of this board and send it the signed item, then the file if it hasn't got it.
+async function sendVideo(topic, raw, blob, onProg) {
+  await loadPeer();
+  const peer = await new Promise((res, rej) => {
+    const p = new Peer();
+    const t = setTimeout(() => { p.destroy(); rej(new Error('no signalling')); }, 15000);
+    p.on('open', () => { clearTimeout(t); res(p); });
+    p.on('error', (e) => { if (!p.open) { clearTimeout(t); p.destroy(); rej(e); } });
+  });
+  try {
+    const ids = await Promise.all(Array.from({ length: VSLOTS }, (_, i) => videoPeerId(topic, i + 1)));
+    const conns = (await Promise.all(ids.map((id) => reach(peer, id)))).filter(Boolean);
+    const out = { reached: 0, noPlay: false, full: false };
+    for (const c of conns) {
+      const m = await pushVideo(c, raw, blob, onProg);
+      if (m.t === 'ok' || m.t === 'have') { out.reached++; if (!m.play) out.noPlay = true; }
+      if (m.t === 'full') out.full = true;
+      try { c.close(); } catch {}
+    }
+    return out;
+  } finally { setTimeout(() => peer.destroy(), 1500); }
+}
+function reach(peer, id) {
+  return new Promise((res) => {
+    const c = peer.connect(id, { reliable: true, serialization: 'raw' });
+    const done = (v) => { clearTimeout(t); peer.off('error', onErr); if (!v) { try { c.close(); } catch {} } res(v); };
+    const onErr = (e) => { if (e.type === 'peer-unavailable' && String(e.message).includes(id)) done(null); };
+    const t = setTimeout(() => done(null), 12000);
+    peer.on('error', onErr);
+    c.on('open', () => done(c));
+    c.on('error', () => done(null));
+  });
+}
+function pushVideo(c, raw, blob, onProg) {
+  return new Promise((res) => {
+    let timer, started = false, over = false;
+    const finish = (m) => { if (over) return; over = true; clearTimeout(timer); res(m); };
+    const wait = () => { clearTimeout(timer); timer = setTimeout(() => finish({ t: 'lost' }), 60000); };
+    const nap = () => new Promise((r) => setTimeout(r, 15));
+    wait();
+    c.on('close', () => finish({ t: 'lost' }));
+    c.on('data', async (d) => {
+      let m;
+      try { m = JSON.parse(d); } catch { return; }
+      wait();
+      if (m.t === 'got') onProg(Math.min(0.99, m.n / blob.size));
+      else if (m.t === 'send' && !started) {
+        started = true;
+        const dc = c.dataChannel, STEP = 1 << 20;
+        for (let a = 0; a < blob.size && !over; a += STEP) {
+          const buf = await blob.slice(a, a + STEP).arrayBuffer();
+          for (let b = 0; b < buf.byteLength && !over; b += VCHUNK) {
+            while (!over && ((dc && dc.bufferedAmount > 4 * VCHUNK * 64) || c.bufferSize > 0)) await nap();
+            c.send(buf.slice(b, b + VCHUNK));
+          }
+          wait();
+        }
+        if (!over) { c.send(JSON.stringify({ t: 'end' })); onProg(1); }
+      } else if (m.t !== 'send') finish(m);
+    });
+    c.send(JSON.stringify({ t: 'hi', raw }));
+  });
 }
 
 /* ---------- screen look: داكن / عادي / تلقائي ---------- */
