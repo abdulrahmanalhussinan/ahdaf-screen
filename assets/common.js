@@ -450,10 +450,11 @@ export function videoDB(topic) {
     // throw away this board's videos that are no longer in use
     async keep(list) {
       try {
-        const old = await run('readonly', (st) => st.get(topic));
-        if (old && list.includes(old.hs) && !(await run('readonly', (st) => st.getKey(K(old.hs))))) await run('readwrite', (st) => st.put(old, K(old.hs)));
+        // the one-video version's copy stays where it is while in use (no second copy: a TV has little room)
         const keys = await run('readonly', (st) => st.getAllKeys());
-        const gone = keys.filter((k) => k === topic || (typeof k === 'string' && k.startsWith(topic + '#') && !list.includes(k.slice(topic.length + 1))));
+        const old = keys.includes(topic) ? await run('readonly', (st) => st.get(topic)) : null;
+        const gone = keys.filter((k) => (k === topic && !(old && list.includes(old.hs)))
+          || (typeof k === 'string' && k.startsWith(topic + '#') && !list.includes(k.slice(topic.length + 1))));
         if (gone.length) await run('readwrite', (st) => { gone.forEach((k) => st.delete(k)); });
       } catch {}
     },
