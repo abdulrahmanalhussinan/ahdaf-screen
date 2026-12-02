@@ -315,7 +315,8 @@ async function syncVideo() {
   if (!saved) { pullSoon(); retrySoon(); return; } // not here yet: keep showing the one before till it arrives
   if (!saved.blob) return drop(); // here, but this screen can't play it
   if (vid) URL.revokeObjectURL(vid.url);
-  vid = { hs: want.hs, url: URL.createObjectURL(playable(saved.blob)), blob: saved.blob };
+  vid = { hs: want.hs, url: URL.createObjectURL(playable(saved.blob)), blob: saved.blob, from: saved.from || 'saved' };
+  note('playing ' + want.hs.slice(0, 8) + ' from ' + vid.from);
   draw();
   videoGC();
 }
@@ -330,7 +331,8 @@ async function fromStore(it) {
     const blob = new Blob([got], { type: it.mt });
     if ((await sha256hex(await blob.arrayBuffer())) !== it.hs) return null;
     const v = { hs: it.hs, mt: it.mt, blob: (await canPlay(blob)) ? blob : null };
-    vdb.put(v).catch(() => {});
+    vdb.put(v).catch(() => note('no room to keep the store copy'));
+    v.from = 'store';
     return v;
   } catch { return null; }
 }
@@ -363,8 +365,9 @@ function playVid() {
 }
 // A video left playing for a long time can stop on a black picture (the TV's player gives up, or the browser lets go
 // of its copy of the file). Watch it, and when it stops moving, load it again by itself and carry on from there.
-let wdLast = -1, wdStill = 0, wdBusy = false;
-$('attVid').addEventListener('error', () => { if (vid) wdStill = 3; });
+let wdLast = -1, wdStill = 0, wdBusy = false, wdCount = 0;
+$('attVid').addEventListener('error', () => { const v = $('attVid'); note('video error ' + (v.error && v.error.code) + ' at ' + v.currentTime.toFixed(1)); if (vid) wdStill = 3; });
+['stalled', 'waiting', 'emptied'].forEach((ev) => $('attVid').addEventListener(ev, () => { if (page === 'att') note('video ' + ev + ' at ' + $('attVid').currentTime.toFixed(1)); }));
 setInterval(() => {
   const v = $('attVid');
   if (page !== 'att' || !vid || document.hidden || wdBusy || !$('attPage').classList.contains('vid')) { wdStill = 0; wdLast = -1; return; }
@@ -376,7 +379,8 @@ setInterval(() => {
   wdLast = v.currentTime;
   wdStill = stuck ? wdStill + 1 : 0;
   if (wdStill < 3) return; // about 6 seconds without moving
-  wdStill = 0; wdBusy = true;
+  wdStill = 0; wdBusy = true; wdCount++;
+  note('stuck at ' + wdLast.toFixed(1) + (v.error ? ' (error ' + v.error.code + ')' : '') + ', loading it again');
   revive(wdLast).finally(() => { wdBusy = false; });
 }, 2000);
 async function revive(at) {
@@ -388,8 +392,8 @@ async function revive(at) {
   if (!blob) blob = (await fromStore(it))?.blob;
   if (!vid || vid.hs !== hs) return;
   URL.revokeObjectURL(vid.url);
-  if (!blob) { vid = null; draw(); return syncVideo(); } // nothing left here: fetch it again (store or another screen)
-  vid = { hs, url: URL.createObjectURL(playable(blob)), blob };
+  if (!blob) { note('copy gone, fetching it again'); vid = null; draw(); return syncVideo(); } // nothing left here: fetch it again (store or another screen)
+  vid = { hs, url: URL.createObjectURL(playable(blob)), blob, from: vid.from };
   const v = $('attVid');
   v.src = vid.url; v.dataset.hs = hs;
   v.addEventListener('loadedmetadata', () => { try { if (at > 0 && at < v.duration - 1) v.currentTime = at; } catch {} }, { once: true });
@@ -422,6 +426,23 @@ function canPlay(blob) {
     v.onerror = () => done(false);
     v.src = u;
   });
+}
+
+// What this screen is doing, so a TV can be checked from afar (asked over the same connection as the videos).
+const diagLog = [];
+function note(s) { diagLog.push(new Date().toTimeString().slice(0, 8) + ' ' + s); if (diagLog.length > 40) diagLog.shift(); }
+addEventListener('error', (e) => note('page error ' + (e.message || '')));
+addEventListener('unhandledrejection', (e) => note('page reject ' + String(e.reason).slice(0, 100)));
+async function diag() {
+  const v = $('attVid'), want = attVideo(store);
+  let est = null, saved = null;
+  try { est = await navigator.storage.estimate(); } catch {}
+  try { saved = want ? !!(await vdb.get(want.hs)) : null; } catch {}
+  return { t: 'diag', ver: 7, ua: navigator.userAgent, up: Math.round(performance.now() / 1000), page, saved,
+    vid: vid && { hs: vid.hs.slice(0, 8), from: vid.from }, want: want && want.hs.slice(0, 8),
+    el: { t: +v.currentTime.toFixed(1), dur: +(v.duration || 0).toFixed(1), paused: v.paused, err: v.error && v.error.code, rs: v.readyState, ns: v.networkState, size: v.videoWidth + 'x' + v.videoHeight, muted: v.muted },
+    est: est && { usedMB: Math.round(est.usage / 1e6), quotaMB: Math.round(est.quota / 1e6) },
+    heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null, revives: wdCount, log: diagLog.slice(-20) };
 }
 
 // listen for the panel: one of VSLOTS peer ids per board, the first one free
@@ -511,6 +532,7 @@ function takeVideo(conn, said) {
       want = it; parts = []; got = mark = 0;
       return say({ t: 'send' });
     }
+    if (m.t === 'diag') return say(await diag());
     // another screen of this board is missing a video this one has: hand it over (it checks the fingerprint itself)
     if (m.t === 'pull' && typeof m.hs === 'string') {
       const e = VIDS.map((id) => store.map.get(id)).find((e) => e && !e.it.del && e.it.hs === m.hs);
@@ -521,17 +543,19 @@ function takeVideo(conn, said) {
     if (m.t === 'end' && want) {
       const it = want;
       want = null;
-      const blob = new Blob(parts, { type: it.mt });
+      const buf = await new Blob(parts).arrayBuffer();
       parts = [];
-      if (blob.size !== it.sz || (await sha256hex(await blob.arrayBuffer())) !== it.hs) return say({ t: 'bad' });
+      if (buf.byteLength !== it.sz || (await sha256hex(buf)) !== it.hs) return say({ t: 'bad' });
+      const blob = new Blob([buf], { type: it.mt }); // one solid copy, not thousands of small received pieces
       // one this screen can't play is remembered as such (so it isn't sent again) but not shown
       const play = await canPlay(blob);
       try { await vdb.put({ hs: it.hs, mt: it.mt, blob: play ? blob : null }); }
       catch {
         // no room to keep it: still show it now if it is the one on the screen
+        note('no room to keep ' + it.hs.slice(0, 8) + ' (' + Math.round(it.sz / 1e6) + ' MB)');
         if (!play || attVideo(store)?.hs !== it.hs) return say({ t: 'full' });
         if (vid) URL.revokeObjectURL(vid.url);
-        vid = { hs: it.hs, url: URL.createObjectURL(playable(blob)), blob };
+        vid = { hs: it.hs, url: URL.createObjectURL(playable(blob)), blob, from: 'memory' };
         draw();
       }
       await syncVideo();
