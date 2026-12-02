@@ -315,7 +315,7 @@ async function syncVideo() {
   if (!saved) { pullSoon(); retrySoon(); return; } // not here yet: keep showing the one before till it arrives
   if (!saved.blob) return drop(); // here, but this screen can't play it
   if (vid) URL.revokeObjectURL(vid.url);
-  vid = { hs: want.hs, url: URL.createObjectURL(playable(saved.blob)) };
+  vid = { hs: want.hs, url: URL.createObjectURL(playable(saved.blob)), blob: saved.blob };
   draw();
   videoGC();
 }
@@ -359,6 +359,41 @@ function playVid() {
   v.muted = vidMuted;
   sndLabel();
   // with sound when someone pressed «المرفق»; a browser that won't allow that (e.g. after a reload) plays it muted
+  v.play().catch(() => { v.muted = true; sndLabel(); v.play().catch(() => {}); });
+}
+// A video left playing for a long time can stop on a black picture (the TV's player gives up, or the browser lets go
+// of its copy of the file). Watch it, and when it stops moving, load it again by itself and carry on from there.
+let wdLast = -1, wdStill = 0, wdBusy = false;
+$('attVid').addEventListener('error', () => { if (vid) wdStill = 3; });
+setInterval(() => {
+  const v = $('attVid');
+  if (page !== 'att' || !vid || document.hidden || wdBusy || !$('attPage').classList.contains('vid')) { wdStill = 0; wdLast = -1; return; }
+  if (v.paused && !v.error && v.readyState > 0) { // something paused it (the TV, say): carry on
+    v.play().catch(() => { v.muted = true; sndLabel(); v.play().catch(() => {}); });
+    return;
+  }
+  const stuck = !!v.error || v.ended || v.currentTime === wdLast;
+  wdLast = v.currentTime;
+  wdStill = stuck ? wdStill + 1 : 0;
+  if (wdStill < 3) return; // about 6 seconds without moving
+  wdStill = 0; wdBusy = true;
+  revive(wdLast).finally(() => { wdBusy = false; });
+}, 2000);
+async function revive(at) {
+  const hs = vid.hs, it = attVideo(store);
+  if (!it || it.hs !== hs) return;
+  // a fresh copy of the file: the one kept here, else the one in memory, else the video store
+  let blob = (await vdb.get(hs))?.blob || vid.blob;
+  try { if (blob) await blob.slice(0, 16).arrayBuffer(); } catch { blob = null; } // the copy in hand can't be read any more
+  if (!blob) blob = (await fromStore(it))?.blob;
+  if (!vid || vid.hs !== hs) return;
+  URL.revokeObjectURL(vid.url);
+  if (!blob) { vid = null; draw(); return syncVideo(); } // nothing left here: fetch it again (store or another screen)
+  vid = { hs, url: URL.createObjectURL(playable(blob)), blob };
+  const v = $('attVid');
+  v.src = vid.url; v.dataset.hs = hs;
+  v.addEventListener('loadedmetadata', () => { try { if (at > 0 && at < v.duration - 1) v.currentTime = at; } catch {} }, { once: true });
+  v.muted = vidMuted;
   v.play().catch(() => { v.muted = true; sndLabel(); v.play().catch(() => {}); });
 }
 function stopVid() {
@@ -496,7 +531,7 @@ function takeVideo(conn, said) {
         // no room to keep it: still show it now if it is the one on the screen
         if (!play || attVideo(store)?.hs !== it.hs) return say({ t: 'full' });
         if (vid) URL.revokeObjectURL(vid.url);
-        vid = { hs: it.hs, url: URL.createObjectURL(playable(blob)) };
+        vid = { hs: it.hs, url: URL.createObjectURL(playable(blob)), blob };
         draw();
       }
       await syncVideo();
