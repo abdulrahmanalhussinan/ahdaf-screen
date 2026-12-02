@@ -1,6 +1,6 @@
 import { Store, ls, esc, okTopic, now, addDays, toMin, clock, fmtT, weekday, dayMonth, fullDate, hijri, dayLabel,
   durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, attPhoto, attText, quoteOf, themeNow,
-  verify, attVideo, videoHashes, videoDB, videoPeerId, VSLOTS, sha256hex } from './common.js';
+  verify, attVideo, videoHashes, videoDB, videoPeerId, VSLOTS, VIDS, sha256hex, reach, pushVideo } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -312,7 +312,7 @@ async function syncVideo() {
   const saved = await vdb.get(want.hs);
   vidLoading = null;
   if (attVideo(store)?.hs !== want.hs) return;
-  if (!saved) return; // not here yet: keep showing the one before till it arrives
+  if (!saved) { pullSoon(); return; } // not here yet: keep showing the one before till it arrives
   if (!saved.blob) return drop(); // here, but this screen can't play it
   if (vid) URL.revokeObjectURL(vid.url);
   vid = { hs: want.hs, url: URL.createObjectURL(playable(saved.blob)) };
@@ -329,6 +329,7 @@ function videoGC() {
   if (key === gcKey) return;
   gcKey = key;
   vdb.keep(list);
+  pullSoon();
 }
 function sndLabel() {
   const v = $('attVid');
@@ -371,12 +372,14 @@ function canPlay(blob) {
 }
 
 // listen for the panel: one of VSLOTS peer ids per board, the first one free
+let vpeer = null, vslot = 0;
 function videoReceiver(topic) {
   if (!window.Peer || !vdb) return;
   let slot = 1, tries = 0, peer = null;
   const start = async () => {
     const p = (peer = new Peer(await videoPeerId(topic, slot)));
-    p.on('connection', takeVideo);
+    p.on('connection', (c) => takeVideo(c));
+    p.on('open', () => { vpeer = p; vslot = slot; pullSoon(); });
     p.on('error', (e) => {
       if (e.type === 'unavailable-id') {
         p.destroy();
@@ -388,10 +391,50 @@ function videoReceiver(topic) {
   start();
   // signalling dropped (Wi-Fi blip, server restart): come back by itself
   setInterval(() => { if (!peer) return; if (peer.destroyed) { tries = 0; start(); } else if (peer.disconnected) peer.reconnect(); }, 30e3);
+  setInterval(pullMissing, 5 * 60e3);
 }
-function takeVideo(conn) {
+
+// A screen that is missing a video (it was off when the video was added, say) asks the other open screens for it.
+let pulling = false, pullT;
+const pullSoon = () => { clearTimeout(pullT); pullT = setTimeout(pullMissing, 3000); };
+async function pullMissing() {
+  if (pulling || !vpeer || !vpeer.open || !store) return;
+  const list = videoHashes(store);
+  if (!list) return;
+  const missing = [];
+  for (const hs of list) if (!(await vdb.get(hs))) missing.push(hs);
+  if (!missing.length) return;
+  pulling = true;
+  try {
+    for (let n = 1; n <= VSLOTS && missing.length; n++) {
+      if (n === vslot) continue;
+      const c = await reach(vpeer, await videoPeerId(store.topic, n));
+      if (!c) continue;
+      const ctl = {};
+      takeVideo(c, (m) => ctl.said && ctl.said(m));
+      for (const hs of [...missing]) if (await pullOne(c, ctl, hs)) missing.splice(missing.indexOf(hs), 1);
+      try { c.close(); } catch {}
+    }
+  } finally { pulling = false; }
+}
+function pullOne(c, ctl, hs) {
+  return new Promise((res) => {
+    let t;
+    const end = (ok) => { clearTimeout(t); ctl.said = null; c.off('data', onData); c.off('close', onClose); res(ok); };
+    const wait = (ms) => { clearTimeout(t); t = setTimeout(() => end(false), ms); };
+    const onData = (d) => { wait(60e3); if (typeof d === 'string') { try { if (JSON.parse(d).t === 'none') end(false); } catch {} } };
+    const onClose = () => end(false);
+    ctl.said = (m) => { if (m.t === 'ok' || m.t === 'have') end(true); else if (m.t !== 'send' && m.t !== 'got') end(false); };
+    c.on('data', onData);
+    c.on('close', onClose);
+    wait(10e3); // a screen with older code doesn't answer at all
+    try { c.send(JSON.stringify({ t: 'pull', hs })); } catch { end(false); }
+  });
+}
+
+function takeVideo(conn, said) {
   let want = null, parts = [], got = 0, mark = 0;
-  const say = (m) => { try { conn.send(JSON.stringify(m)); } catch {} };
+  const say = (m) => { try { conn.send(JSON.stringify(m)); } catch {} if (said) said(m); };
   conn.on('data', async (d) => {
     if (typeof d !== 'string') {
       if (!want) return;
@@ -414,6 +457,13 @@ function takeVideo(conn) {
       if (saved) { syncVideo(); return say({ t: 'have', play: !!saved.blob }); }
       want = it; parts = []; got = mark = 0;
       return say({ t: 'send' });
+    }
+    // another screen of this board is missing a video this one has: hand it over (it checks the fingerprint itself)
+    if (m.t === 'pull' && typeof m.hs === 'string') {
+      const e = VIDS.map((id) => store.map.get(id)).find((e) => e && !e.it.del && e.it.hs === m.hs);
+      const saved = e && (await vdb.get(m.hs));
+      if (!saved || !saved.blob) return say({ t: 'none' });
+      return pushVideo(conn, e.raw, saved.blob, () => {});
     }
     if (m.t === 'end' && want) {
       const it = want;

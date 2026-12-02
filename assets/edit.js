@@ -1,6 +1,6 @@
 import { Store, TYPES, ls, esc, okTopic, makeSigner, now, addDays, toMin, fromMin, clock, fmtT, weekday, dayMonth,
   dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, eomText, attPhoto, attText, writtenQuote, autoQuote, themeSetting, MAXP,
-  attVideo, attVideos, videoHashes, videoDB, videoPeerId, sha256hex, VSLOTS, VCHUNK, VMAX } from './common.js';
+  attVideo, attVideos, videoHashes, videoDB, videoPeerId, sha256hex, reach, pushVideo, VSLOTS, VMAX } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const TIMES = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
@@ -526,7 +526,7 @@ function attPanel(getStore, toast) {
 function attVideoPanel(getStore, toast) {
   const db = videoDB(topic);
   const locals = new Map(), urls = new Map(); // fingerprint → saved copy on this phone / its preview
-  let shownKey, pickSlot = 0, running = null, again = false, why = null, migrated = false;
+  let shownKey, pickSlot = 0, running = null, again = false, why = null, migrated = false, checked = false;
   const mb = (n) => `${Math.max(1, Math.round(n / 1048576))} ميقا`;
   const name = (n) => (n ? `فيديو ${n}` : 'الفيديو');
   const status = (text, frac, retry = false) => {
@@ -570,6 +570,8 @@ function attVideoPanel(getStore, toast) {
         + `<div class="vt-foot"><span>${name(n)}</span><button class="vt-del" type="button" data-del="${n}">شيل</button></div></div>`;
     }).join('');
     $('vOff').hidden = !sel;
+    // once per visit: any open screen that is missing a video gets it now (say the TV was off when it was added)
+    if (!checked && locals.size) { checked = true; setTimeout(() => sync({ kind: 'auto' }), 1500); }
   }
 
   $('vTiles').addEventListener('click', async (ev) => {
@@ -644,12 +646,13 @@ function attVideoPanel(getStore, toast) {
     lib().forEach((e, i) => { if (e && !jobs.some((j) => j.hs === e.it.hs)) jobs.push({ n: i + 1, hs: e.it.hs, raw: e.raw }); });
     if (!jobs.length) return status('');
     for (const j of jobs) { const l = locals.get(j.hs) || (await db.get(j.hs)); j.blob = l && l.blob ? l.blob : null; }
-    status('يدوّر على الشاشة…', 0);
+    const quiet = reason && reason.kind === 'auto';
+    if (!quiet) status('يدوّر على الشاشة…', 0);
     let r;
     try {
       r = await sendVideos(topic, jobs, (j, f) => status(f < 1 ? `جاري إرسال ${name(j.n)} للشاشة ${Math.floor(f * 100)}%` : `الشاشة تتأكد من ${name(j.n)}…`, f));
     } catch { r = { tvs: 0 }; }
-    if (!r.tvs) return status('ما لقيت الشاشة. تأكد إنها شغالة وفاتحة رابط الشاشة، والأفضل تكون على نفس الواي فاي، وبعدها اضغط «أرسلها للشاشة مرة ثانية»', null, true);
+    if (!r.tvs) return quiet ? undefined : status('ما لقيت الشاشة. تأكد إنها شغالة وفاتحة رابط الشاشة، والأفضل تكون على نفس الواي فاي، وبعدها اضغط «أرسلها للشاشة مرة ثانية»', null, true);
     const find = (ok) => jobs.findIndex((_, j) => r.res[j].some(ok));
     const bad = find((m) => m.t === 'lost' || m.t === 'bad');
     if (bad >= 0) return status(`انقطع إرسال ${name(jobs[bad].n)}. تأكد من الواي فاي واضغط «أرسلها للشاشة مرة ثانية»`, null, true);
@@ -658,7 +661,8 @@ function attVideoPanel(getStore, toast) {
     const noPlay = find((m) => (m.t === 'ok' || m.t === 'have') && !m.play);
     if (noPlay >= 0) return status(`${name(jobs[noPlay].n)} وصل للشاشة، بس الشاشة ما تقدر تشغّل نوعه. جرب مقطع MP4 (إعداد الكاميرا «الأكثر توافقًا» في الآيفون)`);
     const miss = find((m) => m.t === 'missing');
-    if (miss >= 0) return status(`${name(jobs[miss].n)} مو على هذا الجوال، أرسله من الجوال اللي أضافه`);
+    if (quiet && find((m) => m.t === 'ok') < 0) return status('');
+    if (miss >= 0 && !quiet) return status(`${name(jobs[miss].n)} مو على هذا الجوال، أرسله من الجوال اللي أضافه`);
     const onScreen = attVideo(st);
     const added = reason && reason.kind === 'add' ? lib()[reason.n - 1] : null;
     if (added && onScreen && onScreen.hs !== added.it.hs) return status(`${name(reason.n)} وصل للشاشة ✓ اضغط عليه فوق عشان يصير هو اللي يطلع`);
@@ -708,54 +712,6 @@ function reachAll(peer, ids) {
     });
   });
 }
-function reach(peer, id) {
-  return new Promise((res) => {
-    const c = peer.connect(id, { reliable: true, serialization: 'raw' });
-    const done = (v) => { clearTimeout(t); peer.off('error', onErr); if (!v) { try { c.close(); } catch {} } res(v); };
-    const onErr = (e) => { if (e.type === 'peer-unavailable' && String(e.message).includes(id)) done(null); };
-    const t = setTimeout(() => done(null), 12000);
-    peer.on('error', onErr);
-    c.on('open', () => done(c));
-    c.on('error', () => done(null));
-  });
-}
-// one video over an open connection; resolves with the screen's last word (ok / have / full / bad / lost …)
-function pushVideo(c, raw, blob, onProg) {
-  return new Promise((res) => {
-    let timer, started = false, over = false;
-    const finish = (m) => { if (over) return; over = true; clearTimeout(timer); c.off('data', onData); c.off('close', onClose); res(m); };
-    const wait = () => { clearTimeout(timer); timer = setTimeout(() => finish({ t: 'lost' }), 60000); };
-    const nap = () => new Promise((r) => setTimeout(r, 15));
-    const onClose = () => finish({ t: 'lost' });
-    const onData = async (d) => {
-      let m;
-      try { m = JSON.parse(d); } catch { return; }
-      wait();
-      if (m.t === 'got') onProg(Math.min(0.99, m.n / blob.size));
-      else if (m.t === 'send' && !blob) finish({ t: 'missing' }); // the screen needs it, but it isn't on this phone
-      else if (m.t === 'send' && !started) {
-        started = true;
-        const dc = c.dataChannel, STEP = 1 << 20;
-        try {
-          for (let a = 0; a < blob.size && !over; a += STEP) {
-            const buf = await blob.slice(a, a + STEP).arrayBuffer();
-            for (let b = 0; b < buf.byteLength && !over; b += VCHUNK) {
-              while (!over && ((dc && dc.bufferedAmount > 4 * VCHUNK * 64) || c.bufferSize > 0)) await nap();
-              c.send(buf.slice(b, b + VCHUNK));
-            }
-            wait();
-          }
-          if (!over) { c.send(JSON.stringify({ t: 'end' })); onProg(1); }
-        } catch { finish({ t: 'lost' }); }
-      } else if (m.t !== 'send') finish(m);
-    };
-    wait();
-    c.on('close', onClose);
-    c.on('data', onData);
-    try { c.send(JSON.stringify({ t: 'hi', raw })); } catch { finish({ t: 'lost' }); }
-  });
-}
-
 /* ---------- screen look: داكن / عادي / تلقائي ---------- */
 function themePanel(getStore, toast) {
   const LIST = [['dark', 'داكن'], ['light', 'عادي'], ['auto', 'تلقائي']];

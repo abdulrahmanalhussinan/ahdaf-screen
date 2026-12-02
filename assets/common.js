@@ -350,10 +350,10 @@ export function attVideos(store) {
   return Array.from({ length: VLIB }, (_, i) => { const e = store && store.map.get(`attv-${i + 1}`); return e && !e.it.del ? e : null; });
 }
 // fingerprints still in use (null = nothing heard about videos yet, so keep everything)
+export const VIDS = ['attv', ...Array.from({ length: VLIB }, (_, i) => `attv-${i + 1}`)];
 export function videoHashes(store) {
-  const ids = ['attv', ...Array.from({ length: VLIB }, (_, i) => `attv-${i + 1}`)];
-  if (!store || !ids.some((id) => store.map.has(id))) return null;
-  return [...new Set(ids.map((id) => store.map.get(id)).filter((e) => e && !e.it.del).map((e) => e.it.hs))];
+  if (!store || !VIDS.some((id) => store.map.has(id))) return null;
+  return [...new Set(VIDS.map((id) => store.map.get(id)).filter((e) => e && !e.it.del).map((e) => e.it.hs))];
 }
 
 /* ---------- «المرفق» video: sent from the phone straight to the TV (PeerJS), kept on each side in IndexedDB ---------- */
@@ -367,6 +367,54 @@ export async function videoPeerId(topic, slot) {
   return `ahdafscr-v-${hx.slice(0, 24)}-${slot}`;
 }
 export const VCHUNK = 16 * 1024;
+// open a connection to one screen slot (null if nobody is there)
+export function reach(peer, id) {
+  return new Promise((res) => {
+    const c = peer.connect(id, { reliable: true, serialization: 'raw' });
+    const done = (v) => { clearTimeout(t); peer.off('error', onErr); if (!v) { try { c.close(); } catch {} } res(v); };
+    const onErr = (e) => { if (e.type === 'peer-unavailable' && String(e.message).includes(id)) done(null); };
+    const t = setTimeout(() => done(null), 12000);
+    peer.on('error', onErr);
+    c.on('open', () => done(c));
+    c.on('error', () => done(null));
+  });
+}
+// one video over an open connection (panel → screen, or screen → screen); resolves with the screen's last word (ok / have / full / bad / lost …)
+export function pushVideo(c, raw, blob, onProg) {
+  return new Promise((res) => {
+    let timer, started = false, over = false;
+    const finish = (m) => { if (over) return; over = true; clearTimeout(timer); c.off('data', onData); c.off('close', onClose); res(m); };
+    const wait = () => { clearTimeout(timer); timer = setTimeout(() => finish({ t: 'lost' }), 60000); };
+    const nap = () => new Promise((r) => setTimeout(r, 15));
+    const onClose = () => finish({ t: 'lost' });
+    const onData = async (d) => {
+      let m;
+      try { m = JSON.parse(d); } catch { return; }
+      wait();
+      if (m.t === 'got') onProg(Math.min(0.99, m.n / blob.size));
+      else if (m.t === 'send' && !blob) finish({ t: 'missing' }); // the screen needs it, but it isn't on this phone
+      else if (m.t === 'send' && !started) {
+        started = true;
+        const dc = c.dataChannel, STEP = 1 << 20;
+        try {
+          for (let a = 0; a < blob.size && !over; a += STEP) {
+            const buf = await blob.slice(a, a + STEP).arrayBuffer();
+            for (let b = 0; b < buf.byteLength && !over; b += VCHUNK) {
+              while (!over && ((dc && dc.bufferedAmount > 4 * VCHUNK * 64) || c.bufferSize > 0)) await nap();
+              c.send(buf.slice(b, b + VCHUNK));
+            }
+            wait();
+          }
+          if (!over) { c.send(JSON.stringify({ t: 'end' })); onProg(1); }
+        } catch { finish({ t: 'lost' }); }
+      } else if (m.t !== 'send') finish(m);
+    };
+    wait();
+    c.on('close', onClose);
+    c.on('data', onData);
+    try { c.send(JSON.stringify({ t: 'hi', raw })); } catch { finish({ t: 'lost' }); }
+  });
+}
 // saved videos of a board, by fingerprint: { hs, mt, blob } (blob null: this screen can't play it)
 export function videoDB(topic) {
   let dbp;
