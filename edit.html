@@ -133,8 +133,23 @@
       <div class="vtiles" id="vTiles"></div>
       <input id="attVidFile" type="file" accept="video/*" hidden>
       <div class="vprog" id="attVidProg" hidden><div class="vbar"><i id="attVidBar"></i></div><p id="attVidSt"></p>
-        <button class="ghost" id="attVidRetry" type="button" hidden>أرسلها للشاشة مرة ثانية</button></div>
+        <button class="ghost" id="attVidRetry" type="button" hidden>أرسلها مرة ثانية</button></div>
       <button class="link voff" id="vOff" type="button" hidden>وقّف عرض الفيديو (يرجع «المرفق» للصورة والكلام)</button>
+      <div class="vstore">
+        <div id="vStoreOn" hidden><p class="vstore-ok">✓ مخزن الفيديوهات مربوط: أي شاشة تفتح الرابط تجيب الفيديو منه، حتى لو كانت مقفلة وقت ما أضفته.</p>
+          <button class="link" id="vTokChange" type="button">غيّر المفتاح</button></div>
+        <div id="vStoreOff">
+          <h4>مخزن الفيديوهات</h4>
+          <p class="help">عشان الفيديو يطلع على كل الشاشات (مثل التلفزيون) حتى لو كانت مقفلة وقت ما أضفته، اربط المخزن مرة وحدة بمفتاح من GitHub:</p>
+          <ol class="vsteps">
+            <li>افتح <a id="vTokLink" target="_blank" rel="noopener">صفحة إنشاء المفتاح</a>.</li>
+            <li>في <bdi dir="ltr">Repository access</bdi> اختر <bdi dir="ltr">Only select repositories</bdi>، وبعدها <bdi dir="ltr">ahdaf-screen-media</bdi>.</li>
+            <li>في <bdi dir="ltr">Permissions</bdi> تأكد إن <bdi dir="ltr">Contents</bdi> على <bdi dir="ltr">Read and write</bdi>.</li>
+            <li>اضغط <bdi dir="ltr">Generate token</bdi>، وانسخ المفتاح والصقه هنا.</li>
+          </ol>
+          <div class="vtok"><input id="vTok" class="in" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_" dir="ltr"><button class="primary sm" id="vTokSave" type="button">اربط</button></div>
+        </div>
+      </div>
     </div>
     <div class="f eom-f"><label for="attTiIn">العنوان</label>
       <input id="attTiIn" class="in" maxlength="60" autocomplete="off" placeholder="مثلًا: مبروك للفريق"></div>

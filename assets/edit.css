@@ -116,6 +116,15 @@ textarea.in{resize:vertical;min-height:84px;line-height:1.7}
 .vt-add b{font-size:30px;line-height:1;font-weight:500}
 .vt-foot{display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:13px;font-weight:700;color:var(--ink);line-height:1.6;padding:0 2px}
 .vt-del{border:0;background:none;color:var(--bad);font-size:13px;font-weight:600;padding:2px 4px;cursor:pointer}
+.vt-saved{position:absolute;top:6px;right:6px;border-radius:999px;padding:1px 8px 3px;font-size:12px;font-weight:700;line-height:1.6;background:rgba(14,159,134,.92);color:#fff}
+.vstore{margin-top:16px;padding:14px 14px 12px;border-radius:16px;background:var(--paper)}
+.vstore h4{margin:0 0 4px;font-family:var(--display);font-weight:700;font-size:16px;line-height:1.6;color:var(--ink)}
+.vstore .help{margin:0 0 8px}
+.vstore-ok{margin:0;font-size:14px;line-height:1.7;color:var(--ok);font-weight:600}
+.vsteps{margin:0 0 12px;padding-inline-start:20px;font-size:13px;line-height:1.8;color:var(--text-2)}
+.vsteps a{color:var(--brand);font-weight:700}
+.vtok{display:flex;gap:8px}
+.vtok .in{flex:1;min-width:0;margin:0;text-align:left}
 .voff{margin-top:10px;font-size:14px;line-height:1.6;text-align:start}
 #attVidRetry{margin-top:10px}
 .vprog{margin-top:14px}

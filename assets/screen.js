@@ -1,6 +1,6 @@
 import { Store, ls, esc, okTopic, now, addDays, toMin, clock, fmtT, weekday, dayMonth, fullDate, hijri, dayLabel,
   durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, attPhoto, attText, quoteOf, themeNow,
-  verify, attVideo, videoHashes, videoDB, videoPeerId, VSLOTS, VIDS, sha256hex, reach, pushVideo } from './common.js';
+  verify, attVideo, videoHashes, videoDB, videoPeerId, VSLOTS, VIDS, sha256hex, reach, pushVideo, mediaToken, mediaGet } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -309,16 +309,34 @@ async function syncVideo() {
   if (!want) return drop();
   if ((vid && vid.hs === want.hs) || vidLoading === want.hs) return;
   vidLoading = want.hs;
-  const saved = await vdb.get(want.hs);
+  const saved = (await vdb.get(want.hs)) || (await fromStore(want));
   vidLoading = null;
   if (attVideo(store)?.hs !== want.hs) return;
-  if (!saved) { pullSoon(); return; } // not here yet: keep showing the one before till it arrives
+  if (!saved) { pullSoon(); retrySoon(); return; } // not here yet: keep showing the one before till it arrives
   if (!saved.blob) return drop(); // here, but this screen can't play it
   if (vid) URL.revokeObjectURL(vid.url);
   vid = { hs: want.hs, url: URL.createObjectURL(playable(saved.blob)) };
   draw();
   videoGC();
 }
+// Not on this screen (it was off when the video was added, or it can't keep big files): download it from the
+// video store. Only a file matching the signed fingerprint is shown; it is kept here too if there is room.
+async function fromStore(it) {
+  const tok = await mediaToken(store);
+  if (!tok) return null;
+  try {
+    const got = await mediaGet(tok, it.hs, it.mt);
+    if (!got || got.size !== it.sz) return null;
+    const blob = new Blob([got], { type: it.mt });
+    if ((await sha256hex(await blob.arrayBuffer())) !== it.hs) return null;
+    const v = { hs: it.hs, mt: it.mt, blob: (await canPlay(blob)) ? blob : null };
+    vdb.put(v).catch(() => {});
+    return v;
+  } catch { return null; }
+}
+let retryT;
+const retrySoon = () => { clearTimeout(retryT); retryT = setTimeout(syncVideo, 2 * 60e3); };
+
 // drop saved videos nobody uses any more (never the one playing)
 let gcKey;
 function videoGC() {
@@ -473,7 +491,14 @@ function takeVideo(conn, said) {
       if (blob.size !== it.sz || (await sha256hex(await blob.arrayBuffer())) !== it.hs) return say({ t: 'bad' });
       // one this screen can't play is remembered as such (so it isn't sent again) but not shown
       const play = await canPlay(blob);
-      try { await vdb.put({ hs: it.hs, mt: it.mt, blob: play ? blob : null }); } catch { return say({ t: 'full' }); }
+      try { await vdb.put({ hs: it.hs, mt: it.mt, blob: play ? blob : null }); }
+      catch {
+        // no room to keep it: still show it now if it is the one on the screen
+        if (!play || attVideo(store)?.hs !== it.hs) return say({ t: 'full' });
+        if (vid) URL.revokeObjectURL(vid.url);
+        vid = { hs: it.hs, url: URL.createObjectURL(playable(blob)) };
+        draw();
+      }
       await syncVideo();
       say({ t: 'ok', play });
     }
@@ -706,7 +731,7 @@ document.fonts?.addEventListener?.('loadingdone', redraw);
 if (!topic) {
   startPairing();
 } else {
-  vdb = window.indexedDB ? videoDB(topic) : null;
+  vdb = videoDB(topic);
   store = new Store(topic, { onChange: () => { draw(); syncVideo(); }, onStatus: setStatus });
   setView(view);
   store.start();

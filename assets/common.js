@@ -128,7 +128,7 @@ const PIECE = { eomc: /^eom-\d\d?$/, attc: /^att-\d\d?$/ };
 const HEAD_OF = { eomc: 'eom', attc: 'att' };
 const dim = (v) => v === undefined || (Number.isInteger(v) && v >= 1 && v <= 4000);
 // One-of-a-kind items that stay until changed (not tied to a day).
-const FIXED = new Set(['eom', 'eomc', 'eomt', 'cfg', 'att', 'attc', 'attt', 'attv']);
+const FIXED = new Set(['eom', 'eomc', 'eomt', 'cfg', 'att', 'attc', 'attt', 'attv', 'gh']);
 export const VMAX = 200 * 1024 * 1024; // biggest video the panel sends
 export const VLIB = 3; // videos kept in «المرفق»; one of them is on the screen
 function valid(it) {
@@ -144,6 +144,9 @@ function valid(it) {
   if (it.x === 'attv') return (it.id === 'attv' || /^attv-[1-3]$/.test(it.id)) && (!!it.del || (typeof it.hs === 'string' && /^[0-9a-f]{64}$/.test(it.hs)
     && Number.isInteger(it.sz) && it.sz > 0 && it.sz <= VMAX && typeof it.mt === 'string' && /^video\/[a-z0-9.+-]{1,40}$/.test(it.mt)
     && (it.n === undefined || (Number.isInteger(it.n) && it.n >= 1 && it.n <= VLIB))));
+  // the video store's key, locked (see sealToken)
+  if (it.x === 'gh') return it.id === 'gh' && (!!it.del || (typeof it.iv === 'string' && /^[A-Za-z0-9+/]{16}$/.test(it.iv)
+    && typeof it.e === 'string' && it.e.length <= 600 && /^[A-Za-z0-9+/=]+$/.test(it.e)));
   if (it.x === 'cfg') return it.id === 'cfg' && THEMES.includes(it.th);
   if (it.x && !isTask(it)) return false;
   if (isTask(it)) return typeof it.dep === 'string' && it.dep.length <= 20 && S(it.dn, 40) && typeof it.ti === 'string' && S(it.ti, 200)
@@ -417,6 +420,7 @@ export function pushVideo(c, raw, blob, onProg) {
 }
 // saved videos of a board, by fingerprint: { hs, mt, blob } (blob null: this screen can't play it)
 export function videoDB(topic) {
+  if (!window.indexedDB) return { get: async () => null, put: async () => { throw new Error('no storage'); }, keep: async () => {} };
   let dbp;
   const open = () => (dbp ||= new Promise((res, rej) => {
     const r = indexedDB.open('scr-video', 1);
@@ -454,6 +458,38 @@ export function videoDB(topic) {
       } catch {}
     },
   };
+}
+
+/* ---------- the video store: a private GitHub repo, so a screen gets a video even if it was off when it was added ----------
+   The panel uploads there; every screen downloads from there (and checks the fingerprint before showing anything).
+   Its key travels on the board («gh»), locked with a key made from the board name: every screen of the board can use it. */
+export const MEDIA_REPO = 'abdulrahmanalhussinan/ahdaf-screen-media';
+export const MEDIA_API = `https://api.github.com/repos/${MEDIA_REPO}`;
+export const MEDIA_MAX = 95 * 1024 * 1024; // GitHub keeps files up to 100 MB
+export const mediaPath = (hs, mt) => `v/${hs}.${/webm/.test(mt || '') ? 'webm' : 'mp4'}`;
+const toB64 = (buf) => { let s = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); };
+const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function boardKey(topic) {
+  const raw = await crypto.subtle.digest('SHA-256', enc.encode('ahdafscr-media:' + topic));
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+export async function sealToken(topic, tok) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  return { iv: toB64(iv), e: toB64(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await boardKey(topic), enc.encode(tok))) };
+}
+export async function mediaToken(store) {
+  const e = store && store.map.get('gh');
+  if (!e || e.it.del) return null;
+  try { return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(e.it.iv) }, await boardKey(store.topic), fromB64(e.it.e))); }
+  catch { return null; }
+}
+export const ghHeaders = (tok, accept = 'application/vnd.github+json') => ({ Authorization: 'Bearer ' + tok, Accept: accept });
+// the file itself, or null if the store hasn't got it
+export async function mediaGet(tok, hs, mt) {
+  const r = await fetch(`${MEDIA_API}/contents/${mediaPath(hs, mt)}`, { headers: ghHeaders(tok, 'application/vnd.github.raw+json') });
+  if (r.status === 404) return null;
+  if (!r.ok) throw Object.assign(new Error('store ' + r.status), { status: r.status });
+  return r.blob();
 }
 
 /* ---------- pairing a TV with a short code ---------- */

@@ -1,6 +1,7 @@
 import { Store, TYPES, ls, esc, okTopic, makeSigner, now, addDays, toMin, fromMin, clock, fmtT, weekday, dayMonth,
   dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, eomText, attPhoto, attText, writtenQuote, autoQuote, themeSetting, MAXP,
-  attVideo, attVideos, videoHashes, videoDB, videoPeerId, sha256hex, reach, pushVideo, VSLOTS, VMAX } from './common.js';
+  attVideo, attVideos, videoHashes, videoDB, videoPeerId, sha256hex, reach, pushVideo, VSLOTS,
+  MEDIA_API, MEDIA_MAX, mediaPath, mediaToken, sealToken, ghHeaders } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const TIMES = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
@@ -521,12 +522,16 @@ function attPanel(getStore, toast) {
 }
 
 /* ---------- «المرفق» videos: up to 3 saved, one tap picks the one on the screen ----------
-   attv-1…3 = the saved videos (fingerprints only), attv = the one shown. The files go from this phone
-   straight to the open screen(s), which keep them, so switching later is instant. */
+   attv-1…3 = the saved videos (fingerprints only), attv = the one shown. Each file goes to the video store
+   (a private GitHub repo) so any screen that opens the link gets it, and straight to the screens open right now. */
 function attVideoPanel(getStore, toast) {
+  const TOKEN_URL = 'https://github.com/settings/personal-access-tokens/new?' + new URLSearchParams({
+    name: 'شاشة المكتب - الفيديوهات', description: 'يرفع فيديوهات «المرفق» لمخزن ahdaf-screen-media', target_name: 'abdulrahmanalhussinan', expires_in: 'none', contents: 'write',
+  });
   const db = videoDB(topic);
   const locals = new Map(), urls = new Map(); // fingerprint → saved copy on this phone / its preview
   let shownKey, pickSlot = 0, running = null, again = false, why = null, migrated = false, checked = false;
+  let cloud = new Set(), hasTok = null; // fingerprints in the store / is the store linked
   const mb = (n) => `${Math.max(1, Math.round(n / 1048576))} ميقا`;
   const name = (n) => (n ? `فيديو ${n}` : 'الفيديو');
   const status = (text, frac, retry = false) => {
@@ -539,6 +544,7 @@ function attVideoPanel(getStore, toast) {
   const lib = () => attVideos(getStore());
   const slotOf = (hs) => lib().findIndex((e) => e && e.it.hs === hs) + 1; // 0 = none
   const itemOf = (it) => ({ x: 'attv', hs: it.hs, sz: it.sz, mt: it.mt });
+  $('vTokLink').href = TOKEN_URL;
 
   async function show() {
     const st = getStore(), sel = attVideo(st), L = lib();
@@ -556,7 +562,9 @@ function attVideoPanel(getStore, toast) {
       for (const [hs, u] of urls) if (!list.includes(hs)) { URL.revokeObjectURL(u); urls.delete(hs); }
       for (const hs of [...locals.keys()]) if (!list.includes(hs)) locals.delete(hs);
     }
-    const key = JSON.stringify([L.map((e) => e && e.it.hs), sel && sel.hs, [...locals.keys()]]);
+    const tok = await mediaToken(st);
+    if (!!tok !== hasTok) { hasTok = !!tok; $('vStoreOn').hidden = !tok; $('vStoreOff').hidden = !!tok; }
+    const key = JSON.stringify([L.map((e) => e && e.it.hs), sel && sel.hs, [...locals.keys()], [...cloud]]);
     if (key === shownKey) return;
     shownKey = key;
     $('vTiles').innerHTML = L.map((e, i) => {
@@ -565,13 +573,14 @@ function attVideoPanel(getStore, toast) {
       const on = !!sel && sel.hs === e.it.hs, loc = locals.get(e.it.hs);
       if (loc && !urls.has(e.it.hs)) urls.set(e.it.hs, URL.createObjectURL(loc.blob));
       const pv = loc ? `<video muted playsinline preload="metadata" src="${urls.get(e.it.hs)}#t=0.1"></video>` : `<i class="vt-film">${name(n)}</i>`;
-      return `<div class="vt${on ? ' on' : ''}"><button class="vt-pick" type="button" data-pick="${n}" aria-pressed="${on}">${pv}`
+      const saved = cloud.has(e.it.hs) ? '<span class="vt-saved">محفوظ</span>' : '';
+      return `<div class="vt${on ? ' on' : ''}"><button class="vt-pick" type="button" data-pick="${n}" aria-pressed="${on}">${pv}${saved}`
         + `<span class="vt-tag">${on ? '✓ على الشاشة' : 'اعرضه'}</span></button>`
         + `<div class="vt-foot"><span>${name(n)}</span><button class="vt-del" type="button" data-del="${n}">شيل</button></div></div>`;
     }).join('');
     $('vOff').hidden = !sel;
-    // once per visit: any open screen that is missing a video gets it now (say the TV was off when it was added)
-    if (!checked && locals.size) { checked = true; setTimeout(() => sync({ kind: 'auto' }), 1500); }
+    // once per visit: the store and every open screen get whatever they are missing (say the TV was off when it was added)
+    if (!checked && (locals.size || tok) && L.some(Boolean)) { checked = true; setTimeout(() => sync({ kind: 'auto' }), 1500); }
   }
 
   $('vTiles').addEventListener('click', async (ev) => {
@@ -594,6 +603,7 @@ function attVideoPanel(getStore, toast) {
     await st.publish({ ...e.it, del: 1 });
     status('');
     toast(wasOn && lib().some(Boolean) ? `انشال ${name(n)}، اضغط على فيديو ثاني يطلع بداله` : `انشال ${name(n)}`);
+    sync({ kind: 'auto' }); // takes it out of the store too
   });
   $('vOff').onclick = async () => {
     const e = getStore().map.get('attv');
@@ -603,6 +613,27 @@ function attVideoPanel(getStore, toast) {
     toast('وقّفت عرض الفيديو، «المرفق» يعرض الصورة والكلام');
   };
   $('attVidRetry').onclick = () => sync({ kind: 'retry' });
+
+  // the store's key: checked, then put on the board locked (only this board's screens and panels can open it)
+  $('vTokSave').onclick = async () => {
+    const tok = $('vTok').value.trim();
+    if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(tok)) return toast('الصق المفتاح كامل، يبدأ بـ github_pat_');
+    $('vTokSave').disabled = true;
+    try {
+      const r = await fetch(MEDIA_API, { headers: ghHeaders(tok) });
+      if (r.status === 401) return toast('المفتاح غلط أو انتهى، أنشئ واحد جديد');
+      if (!r.ok) return toast('المفتاح ما يوصل للمخزن. في Repository access اختر ahdaf-screen-media');
+      const j = await r.json();
+      if (!j.permissions || !j.permissions.push) return toast('المفتاح يقرأ بس. خلّ Contents على Read and write');
+      await getStore().publish({ id: 'gh', x: 'gh', ...(await sealToken(topic, tok)) });
+      $('vTok').value = '';
+      toast('انربط مخزن الفيديوهات ✓');
+      await show();
+      sync({ kind: 'store' });
+    } catch { toast('ما قدرت أتأكد من المفتاح، تأكد من النت وجرب مرة ثانية'); }
+    finally { $('vTokSave').disabled = false; }
+  };
+  $('vTokChange').onclick = () => { $('vStoreOff').hidden = false; $('vStoreOn').hidden = true; hasTok = null; $('vTok').focus(); };
 
   $('attVidFile').addEventListener('change', async (ev) => {
     const file = ev.target.files && ev.target.files[0];
@@ -614,7 +645,7 @@ function attVideoPanel(getStore, toast) {
     if (!n) return toast('عندك 3 فيديوهات، شيل واحد عشان تضيف');
     const mt = (file.type || 'video/mp4').toLowerCase();
     if (!/^video\//.test(mt)) return toast('اختر مقطع فيديو');
-    if (file.size > VMAX) return status(`المقطع ${mb(file.size)}، والحد ${mb(VMAX)}. قصّه أو صدّره بدقة أقل وجرب مرة ثانية`);
+    if (file.size > MEDIA_MAX) return status(`المقطع ${mb(file.size)}، والحد ${mb(MEDIA_MAX)}. قصّه أو صدّره بدقة أقل وجرب مرة ثانية`);
     try {
       status(`جاري تجهيز ${name(n)}…`, 0);
       const hs = await sha256hex(await file.arrayBuffer());
@@ -632,7 +663,6 @@ function attVideoPanel(getStore, toast) {
     } catch { status('ما قدرت أقرأ الفيديو، جرب مقطع ثاني'); }
   });
 
-  // make every open screen hold all saved videos, the one on the screen first
   function sync(reason) {
     why = reason;
     again = true;
@@ -640,36 +670,110 @@ function attVideoPanel(getStore, toast) {
       try { while (again) { again = false; await syncOnce(why); } } finally { running = null; }
     })());
   }
+  // the store (every screen gets it, open now or later); before the store is linked, straight to the screens open now
   async function syncOnce(reason) {
     const st = getStore(), sel = st.map.get('attv'), jobs = [];
+    const quiet = reason && reason.kind === 'auto';
     if (sel && !sel.it.del) jobs.push({ n: slotOf(sel.it.hs) || sel.it.n, hs: sel.it.hs, raw: sel.raw });
     lib().forEach((e, i) => { if (e && !jobs.some((j) => j.hs === e.it.hs)) jobs.push({ n: i + 1, hs: e.it.hs, raw: e.raw }); });
-    if (!jobs.length) return status('');
     for (const j of jobs) { const l = locals.get(j.hs) || (await db.get(j.hs)); j.blob = l && l.blob ? l.blob : null; }
-    const quiet = reason && reason.kind === 'auto';
-    if (!quiet) status('يدوّر على الشاشة…', 0);
-    let r;
-    try {
-      r = await sendVideos(topic, jobs, (j, f) => status(f < 1 ? `جاري إرسال ${name(j.n)} للشاشة ${Math.floor(f * 100)}%` : `الشاشة تتأكد من ${name(j.n)}…`, f));
-    } catch { r = { tvs: 0 }; }
-    if (!r.tvs) return quiet ? undefined : status('ما لقيت الشاشة. تأكد إنها شغالة وفاتحة رابط الشاشة، والأفضل تكون على نفس الواي فاي، وبعدها اضغط «أرسلها للشاشة مرة ثانية»', null, true);
-    const find = (ok) => jobs.findIndex((_, j) => r.res[j].some(ok));
+    const tok = await mediaToken(st);
+    let r = { tvs: 0, res: [] };
+    // with the store linked every screen downloads from it; without it, straight to the screens open now
+    if (jobs.length && !tok) {
+      if (!quiet) status('يدوّر على الشاشة…', 0);
+      try { r = await sendVideos(topic, jobs, (j, f) => status(f < 1 ? `جاري إرسال ${name(j.n)} للشاشة ${Math.floor(f * 100)}%` : `الشاشة تتأكد من ${name(j.n)}…`, f)); } catch {}
+    }
+    let c = null;
+    if (tok) {
+      try { c = await cloudSync(tok, jobs); } catch (e) { c = { err: e.status || 0 }; }
+      await show();
+    }
+    if (!jobs.length) return status('');
+    const find = (ok) => jobs.findIndex((_, j) => (r.res[j] || []).some(ok));
+    if (c && c.err) return status(c.err === 401 || c.err === 403 || c.err === 404
+      ? 'مفتاح مخزن الفيديوهات ما عاد يشتغل. اضغط «غيّر المفتاح» تحت وحط مفتاح جديد'
+      : 'ما قدرت أحفظ الفيديو في المخزن. تأكد من النت واضغط «أرسلها مرة ثانية»', null, true);
     const bad = find((m) => m.t === 'lost' || m.t === 'bad');
-    if (bad >= 0) return status(`انقطع إرسال ${name(jobs[bad].n)}. تأكد من الواي فاي واضغط «أرسلها للشاشة مرة ثانية»`, null, true);
+    if (bad >= 0 && !c) return status(`انقطع إرسال ${name(jobs[bad].n)}. تأكد من الواي فاي واضغط «أرسلها مرة ثانية»`, null, true);
     const full = find((m) => m.t === 'full');
-    if (full >= 0) return status(`الشاشة ما فيها مساحة لـ ${name(jobs[full].n)}، جرب مقطع أصغر أو شيل واحد من الفيديوهات`);
+    if (full >= 0 && !c) return status(`الشاشة ما فيها مساحة لـ ${name(jobs[full].n)}، جرب مقطع أصغر أو شيل واحد من الفيديوهات`);
     const noPlay = find((m) => (m.t === 'ok' || m.t === 'have') && !m.play);
     if (noPlay >= 0) return status(`${name(jobs[noPlay].n)} وصل للشاشة، بس الشاشة ما تقدر تشغّل نوعه. جرب مقطع MP4 (إعداد الكاميرا «الأكثر توافقًا» في الآيفون)`);
-    const miss = find((m) => m.t === 'missing');
-    if (quiet && find((m) => m.t === 'ok') < 0) return status('');
-    if (miss >= 0 && !quiet) return status(`${name(jobs[miss].n)} مو على هذا الجوال، أرسله من الجوال اللي أضافه`);
+    if (c && c.missing.length && !quiet) return status(`${name(c.missing[0])} مو على هذا الجهاز عشان أحفظه في المخزن. أضفه من جديد من هنا`);
+    const sent = find((m) => m.t === 'ok') >= 0 || (c && c.uploaded.length);
+    if (quiet && !sent) return status('');
     const onScreen = attVideo(st);
     const added = reason && reason.kind === 'add' ? lib()[reason.n - 1] : null;
-    if (added && onScreen && onScreen.hs !== added.it.hs) return status(`${name(reason.n)} وصل للشاشة ✓ اضغط عليه فوق عشان يصير هو اللي يطلع`);
-    if (onScreen) return status(`وصل للشاشة ✓ ${name(slotOf(onScreen.hs) || onScreen.n)} يطلع لما أحد يضغط «المرفق»`);
-    status('وصلت الفيديوهات للشاشة ✓');
+    if (c) {
+      if (added && onScreen && onScreen.hs !== added.it.hs) return status(`${name(reason.n)} انحفظ ✓ اضغط عليه فوق عشان يصير هو اللي يطلع`);
+      return status(onScreen ? `✓ ${name(slotOf(onScreen.hs) || onScreen.n)} يطلع على أي شاشة تفتح الرابط لما أحد يضغط «المرفق»` : 'انحفظت الفيديوهات في المخزن ✓');
+    }
+    // no store linked yet: only the screens that were open got it
+    if (!r.tvs) return quiet ? status('') : status('ما لقيت شاشة مفتوحة. اربط مخزن الفيديوهات تحت عشان يوصل لكل الشاشات حتى لو كانت مقفلة', null, true);
+    const miss = find((m) => m.t === 'missing');
+    if (miss >= 0 && !quiet) return status(`${name(jobs[miss].n)} مو على هذا الجهاز، أرسله من الجهاز اللي أضافه`);
+    if (added && onScreen && onScreen.hs !== added.it.hs) return status(`${name(reason.n)} وصل للشاشات المفتوحة ✓ اضغط عليه فوق عشان يصير هو اللي يطلع`);
+    status(onScreen ? `وصل للشاشات المفتوحة ✓ ${name(slotOf(onScreen.hs) || onScreen.n)} يطلع لما أحد يضغط «المرفق». اربط مخزن الفيديوهات تحت عشان يوصل للشاشات المقفلة بعد` : 'وصلت الفيديوهات للشاشة ✓');
+  }
+
+  // The store keeps exactly the videos in use: missing ones go up from this device, removed ones are dropped.
+  // Each change is one fresh commit (no history), so the repo never fills up with old videos.
+  async function cloudSync(tok, jobs) {
+    const api = async (path, opt = {}) => {
+      const res = await fetch(MEDIA_API + path, { ...opt, headers: { ...ghHeaders(tok), ...(opt.body ? { 'Content-Type': 'application/json' } : {}) } });
+      if (!res.ok) throw Object.assign(new Error('store ' + res.status), { status: res.status });
+      return res.json();
+    };
+    const ref = await api('/git/ref/heads/main');
+    const head = await api('/git/commits/' + ref.object.sha);
+    const tree = (await api(`/git/trees/${head.tree.sha}?recursive=1`)).tree.filter((e) => e.type === 'blob');
+    const inUse = videoHashes(getStore()) || [];
+    const hsOf = (p) => (p.startsWith('v/') ? p.slice(2).split('.')[0] : null);
+    const keep = tree.filter((e) => !hsOf(e.path) || inUse.includes(hsOf(e.path)));
+    const have = new Set(keep.map((e) => hsOf(e.path)).filter(Boolean));
+    const out = { uploaded: [], missing: [] }, fresh = [];
+    for (const j of jobs) {
+      if (have.has(j.hs)) continue;
+      if (!j.blob) { out.missing.push(j.n); continue; }
+      const it = getStore().map.get(slotOf(j.hs) ? `attv-${slotOf(j.hs)}` : 'attv')?.it || {};
+      status(`يحفظ ${name(j.n)} في مخزن الفيديوهات…`, 0);
+      const { sha } = await upBlob(tok, j.blob, (f) => status(`يحفظ ${name(j.n)} في مخزن الفيديوهات ${Math.floor(f * 100)}%`, f * 0.98));
+      fresh.push({ path: mediaPath(j.hs, it.mt || j.blob.type), sha });
+      have.add(j.hs);
+      out.uploaded.push(j.n);
+    }
+    if (fresh.length || keep.length !== tree.length) {
+      const t = await api('/git/trees', { method: 'POST', body: JSON.stringify({ tree: [...keep, ...fresh].map((e) => ({ path: e.path, mode: '100644', type: 'blob', sha: e.sha })) }) });
+      const cm = await api('/git/commits', { method: 'POST', body: JSON.stringify({ message: 'videos', tree: t.sha, parents: [] }) });
+      await api('/git/refs/heads/main', { method: 'PATCH', body: JSON.stringify({ sha: cm.sha, force: true }) });
+    }
+    cloud = have;
+    // the one on the screen just went up: tell the screens now instead of at their next check
+    const sel = getStore().map.get('attv');
+    if (sel && !sel.it.del && fresh.length && out.uploaded.includes(slotOf(sel.it.hs) || sel.it.n)) await getStore().publish({ ...itemOf(sel.it), id: 'attv', n: sel.it.n });
+    return out;
   }
   return { show };
+}
+// one file into the store (as a git blob), with upload progress
+function upBlob(tok, blob, onProg) {
+  return new Promise((res, rej) => {
+    const rd = new FileReader();
+    rd.onerror = () => rej(new Error('read'));
+    rd.onload = () => {
+      const b64 = String(rd.result).split(',')[1] || '';
+      const x = new XMLHttpRequest();
+      x.open('POST', MEDIA_API + '/git/blobs');
+      for (const [k, v] of Object.entries(ghHeaders(tok))) x.setRequestHeader(k, v);
+      x.setRequestHeader('Content-Type', 'application/json');
+      x.upload.onprogress = (e) => { if (e.lengthComputable) onProg(e.loaded / e.total); };
+      x.onload = () => (x.status < 300 ? res(JSON.parse(x.responseText)) : rej(Object.assign(new Error('store ' + x.status), { status: x.status })));
+      x.onerror = () => rej(Object.assign(new Error('net'), { status: 0 }));
+      x.send(new Blob(['{"encoding":"base64","content":"', b64, '"}'], { type: 'application/json' }));
+    };
+    rd.readAsDataURL(blob);
+  });
 }
 
 let peerLib;
