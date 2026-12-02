@@ -326,15 +326,16 @@ async function fromStore(it) {
   const tok = await mediaToken(store);
   if (!tok) return null;
   try {
-    const got = await mediaGet(tok, it.hs, it.mt);
-    if (!got || got.size !== it.sz) return null;
-    const blob = new Blob([got], { type: it.mt });
-    if ((await sha256hex(await blob.arrayBuffer())) !== it.hs) return null;
-    const v = { hs: it.hs, mt: it.mt, blob: (await canPlay(blob)) ? blob : null };
-    vdb.put(v).catch(() => note('no room to keep the store copy'));
-    v.from = 'store';
-    return v;
-  } catch { return null; }
+    const t0 = performance.now();
+    const got = await mediaGet(tok, it.hs, it.mt, it.sz);
+    if (!got) { note('not in the store yet ' + it.hs.slice(0, 8)); return null; }
+    const buf = await got.arrayBuffer();
+    if (buf.byteLength !== it.sz || (await sha256hex(buf)) !== it.hs) { note('store copy does not match ' + it.hs.slice(0, 8)); return null; }
+    const blob = new Blob([buf], { type: it.mt });
+    note('downloaded ' + it.hs.slice(0, 8) + ' from the store in ' + Math.round((performance.now() - t0) / 1000) + ' s');
+    // played from memory, not kept: a TV has little room, and the store has it whenever it is needed again
+    return { hs: it.hs, mt: it.mt, blob: (await canPlay(blob)) ? blob : null, from: 'store' };
+  } catch (e) { note('store download failed ' + (e.status || e.message)); return null; }
 }
 let retryT;
 const retrySoon = () => { clearTimeout(retryT); retryT = setTimeout(syncVideo, 2 * 60e3); };
@@ -433,6 +434,21 @@ const diagLog = [];
 function note(s) { diagLog.push(new Date().toTimeString().slice(0, 8) + ' ' + s); if (diagLog.length > 40) diagLog.shift(); }
 addEventListener('error', (e) => note('page error ' + (e.message || '')));
 addEventListener('unhandledrejection', (e) => note('page reject ' + String(e.reason).slice(0, 100)));
+window.scrDiag = () => diag(); // the same check from the browser's own tools
+
+// A new version of the screen arrives by itself, so nobody has to refresh the TV after an update. The browser may hold the
+// old files for up to 10 minutes, so it waits a little longer than that before reloading (the page stays on «المرفق»).
+let verSeen = null, verReload = null;
+async function checkVersion() {
+  try {
+    const v = (await (await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' })).text()).trim().slice(0, 40);
+    if (!v) return;
+    if (!verSeen) verSeen = v;
+    else if (v !== verSeen && !verReload) { note('new version ' + v + ', reloading in 11 min'); verReload = setTimeout(() => location.reload(), 11 * 60e3); }
+  } catch {}
+}
+checkVersion();
+setInterval(checkVersion, 10 * 60e3);
 async function diag() {
   const v = $('attVid'), want = attVideo(store);
   let est = null, saved = null;
@@ -471,12 +487,18 @@ function videoReceiver(topic) {
 // A screen that is missing a video (it was off when the video was added, say) asks the other open screens for it.
 let pulling = false, pullT;
 const pullSoon = () => { clearTimeout(pullT); pullT = setTimeout(pullMissing, 3000); };
+const noRoom = new Set(); // videos this screen tried and couldn't keep
 async function pullMissing() {
   if (pulling || !vpeer || !vpeer.open || !store) return;
   const list = videoHashes(store);
   if (!list) return;
   const missing = [];
-  for (const hs of list) if (!(await vdb.get(hs))) missing.push(hs);
+  const tok = await mediaToken(store), sel = attVideo(store)?.hs;
+  for (const hs of list) {
+    if ((vid && vid.hs === hs) || vidLoading === hs) continue; // playing it, or downloading it from the store now
+    if (hs !== sel && (tok || noRoom.has(hs))) continue; // the others come from the store when picked / can't be kept here anyway
+    if (!(await vdb.get(hs))) missing.push(hs);
+  }
   if (!missing.length) return;
   pulling = true;
   try {
@@ -529,6 +551,7 @@ function takeVideo(conn, said) {
       if (!cur || cur.it.del || cur.it.hs !== it.hs) return say({ t: 'old' });
       const saved = await vdb.get(it.hs);
       if (saved) { syncVideo(); return say({ t: 'have', play: !!saved.blob }); }
+      if (vid && vid.hs === it.hs) return say({ t: 'have', play: true }); // playing it from memory
       want = it; parts = []; got = mark = 0;
       return say({ t: 'send' });
     }
@@ -537,8 +560,9 @@ function takeVideo(conn, said) {
     if (m.t === 'pull' && typeof m.hs === 'string') {
       const e = VIDS.map((id) => store.map.get(id)).find((e) => e && !e.it.del && e.it.hs === m.hs);
       const saved = e && (await vdb.get(m.hs));
-      if (!saved || !saved.blob) return say({ t: 'none' });
-      return pushVideo(conn, e.raw, saved.blob, () => {});
+      const blob = (saved && saved.blob) || (e && vid && vid.hs === m.hs && vid.blob) || null; // kept here, or playing from memory
+      if (!blob) return say({ t: 'none' });
+      return pushVideo(conn, e.raw, blob, () => {});
     }
     if (m.t === 'end' && want) {
       const it = want;
@@ -553,10 +577,14 @@ function takeVideo(conn, said) {
       catch {
         // no room to keep it: still show it now if it is the one on the screen
         note('no room to keep ' + it.hs.slice(0, 8) + ' (' + Math.round(it.sz / 1e6) + ' MB)');
+        noRoom.add(it.hs);
         if (!play || attVideo(store)?.hs !== it.hs) return say({ t: 'full' });
-        if (vid) URL.revokeObjectURL(vid.url);
-        vid = { hs: it.hs, url: URL.createObjectURL(playable(blob)), blob, from: 'memory' };
-        draw();
+        // already playing it: leave the player's copy alone (swapping it under the player made it go black later)
+        if (!(vid && vid.hs === it.hs)) {
+          if (vid) URL.revokeObjectURL(vid.url);
+          vid = { hs: it.hs, url: URL.createObjectURL(playable(blob)), blob, from: 'memory' };
+          draw();
+        }
       }
       await syncVideo();
       say({ t: 'ok', play });

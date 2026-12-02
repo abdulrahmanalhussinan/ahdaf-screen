@@ -1,7 +1,7 @@
 import { Store, TYPES, ls, esc, okTopic, makeSigner, now, addDays, toMin, fromMin, clock, fmtT, weekday, dayMonth,
   dayLabel, countText, endMin, byTime, typeOf, typeName, pairSend, DEPS, depName, taskVisible, taskText, isSched, eomPhoto, eomText, attPhoto, attText, writtenQuote, autoQuote, themeSetting, MAXP,
   attVideo, attVideos, videoHashes, videoDB, videoPeerId, sha256hex, reach, pushVideo, VSLOTS,
-  MEDIA_API, MEDIA_MAX, mediaPath, mediaToken, sealToken, ghHeaders } from './common.js';
+  VIDS, MEDIA_API, MEDIA_MAX, MEDIA_PART, mediaParts, mediaPath, mediaToken, sealToken, ghHeaders, pullVideo } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const TIMES = ['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00', '17:00'];
@@ -729,29 +729,49 @@ function attVideoPanel(getStore, toast) {
     const head = await api('/git/commits/' + ref.object.sha);
     const tree = (await api(`/git/trees/${head.tree.sha}?recursive=1`)).tree.filter((e) => e.type === 'blob');
     const inUse = videoHashes(getStore()) || [];
-    const hsOf = (p) => (p.startsWith('v/') ? p.slice(2).split('.')[0] : null);
-    const keep = tree.filter((e) => !hsOf(e.path) || inUse.includes(hsOf(e.path)));
-    const have = new Set(keep.map((e) => hsOf(e.path)).filter(Boolean));
-    const out = { uploaded: [], missing: [] }, fresh = [];
+    const hsOf = (p) => (p.startsWith('v/') ? p.slice(2, 66) : null);
+    let keep = tree.filter((e) => !hsOf(e.path) || inUse.includes(hsOf(e.path)));
+    const itemFor = (hs) => VIDS.map((id) => getStore().map.get(id)).find((e) => e && !e.it.del && e.it.hs === hs)?.it;
+    const whole = (hs) => { const it = itemFor(hs); return !!it && Array.from({ length: mediaParts(it.sz) }, (_, i) => mediaPath(hs, it.mt, i)).every((p) => keep.some((e) => e.path === p)); };
+    const have = new Set(inUse.filter(whole));
+    const out = { uploaded: [], missing: [] };
+    let changed = keep.length !== tree.length;
+    const commit = async () => {
+      const t = await api('/git/trees', { method: 'POST', body: JSON.stringify({ tree: keep.map((e) => ({ path: e.path, mode: '100644', type: 'blob', sha: e.sha })) }) });
+      const cm = await api('/git/commits', { method: 'POST', body: JSON.stringify({ message: 'videos', tree: t.sha, parents: [] }) });
+      await api('/git/refs/heads/main', { method: 'PATCH', body: JSON.stringify({ sha: cm.sha, force: true }) });
+      changed = false;
+    };
+    // not on this device: fetch it from a screen that has it (the laptop's, say), so nobody has to add it again
+    const gone = jobs.filter((j) => !have.has(j.hs) && !j.blob && itemFor(j.hs));
+    gone.forEach((j) => Object.assign(j, { topic, sz: itemFor(j.hs).sz, mt: itemFor(j.hs).mt }));
+    if (gone.length) {
+      status(`يجيب ${name(gone[0].n)} من الشاشة…`, 0);
+      try { await fetchFromScreens(gone, (j, f) => status(`يجيب ${name(j.n)} من الشاشة ${Math.floor(f * 100)}%`, f)); } catch {}
+    }
     for (const j of jobs) {
       if (have.has(j.hs)) continue;
+      const it = itemFor(j.hs);
+      if (!it) continue;
       if (!j.blob) { out.missing.push(j.n); continue; }
-      const it = getStore().map.get(slotOf(j.hs) ? `attv-${slotOf(j.hs)}` : 'attv')?.it || {};
-      status(`يحفظ ${name(j.n)} في مخزن الفيديوهات…`, 0);
-      const { sha } = await upBlob(tok, j.blob, (f) => status(`يحفظ ${name(j.n)} في مخزن الفيديوهات ${Math.floor(f * 100)}%`, f * 0.98));
-      fresh.push({ path: mediaPath(j.hs, it.mt || j.blob.type), sha });
+      const n = mediaParts(it.sz);
+      for (let i = 0; i < n; i++) {
+        const path = mediaPath(j.hs, it.mt, i);
+        if (keep.some((e) => e.path === path)) continue; // went up last time
+        status(`يحفظ ${name(j.n)} في مخزن الفيديوهات…`, i / n);
+        const { sha } = await upBlob(tok, j.blob.slice(i * MEDIA_PART, (i + 1) * MEDIA_PART), (f) => status(`يحفظ ${name(j.n)} في مخزن الفيديوهات ${Math.floor(((i + f) / n) * 100)}%`, ((i + f) / n) * 0.98));
+        keep.push({ path, sha });
+        changed = true;
+      }
+      await commit(); // each video is kept as soon as it is up, so a later failure doesn't lose it
       have.add(j.hs);
       out.uploaded.push(j.n);
     }
-    if (fresh.length || keep.length !== tree.length) {
-      const t = await api('/git/trees', { method: 'POST', body: JSON.stringify({ tree: [...keep, ...fresh].map((e) => ({ path: e.path, mode: '100644', type: 'blob', sha: e.sha })) }) });
-      const cm = await api('/git/commits', { method: 'POST', body: JSON.stringify({ message: 'videos', tree: t.sha, parents: [] }) });
-      await api('/git/refs/heads/main', { method: 'PATCH', body: JSON.stringify({ sha: cm.sha, force: true }) });
-    }
+    if (changed) await commit();
     cloud = have;
     // the one on the screen just went up: tell the screens now instead of at their next check
     const sel = getStore().map.get('attv');
-    if (sel && !sel.it.del && fresh.length && out.uploaded.includes(slotOf(sel.it.hs) || sel.it.n)) await getStore().publish({ ...itemOf(sel.it), id: 'attv', n: sel.it.n });
+    if (sel && !sel.it.del && out.uploaded.includes(slotOf(sel.it.hs) || sel.it.n)) await getStore().publish({ ...itemOf(sel.it), id: 'attv', n: sel.it.n });
     return out;
   }
   return { show };
@@ -784,6 +804,28 @@ const loadPeer = () => (peerLib ||= new Promise((res, rej) => {
   document.head.append(s);
 }));
 // Find every open screen of this board; for each video send the signed item, then the file if the screen hasn't got it.
+async function fetchFromScreens(jobs, onProg) {
+  await loadPeer();
+  const peer = await new Promise((res, rej) => {
+    const p = new Peer();
+    const t = setTimeout(() => { p.destroy(); rej(new Error('no signalling')); }, 15000);
+    p.on('open', () => { clearTimeout(t); res(p); });
+    p.on('error', (e) => { if (!p.open) { clearTimeout(t); p.destroy(); rej(e); } });
+  });
+  try {
+    const topic = jobs[0].topic;
+    const ids = await Promise.all(Array.from({ length: VSLOTS }, (_, i) => videoPeerId(topic, i + 1)));
+    const conns = await reachAll(peer, ids);
+    for (const j of jobs) {
+      for (const c of conns) {
+        if (j.blob || !c.open) continue;
+        const b = await pullVideo(c, j.hs, j.sz, (f) => onProg(j, f));
+        if (b) j.blob = new Blob([b], { type: j.mt });
+      }
+    }
+    conns.forEach((c) => { try { c.close(); } catch {} });
+  } finally { setTimeout(() => peer.destroy(), 1500); }
+}
 async function sendVideos(topic, jobs, onProg) {
   await loadPeer();
   const peer = await new Promise((res, rej) => {

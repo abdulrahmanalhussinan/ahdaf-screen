@@ -466,8 +466,11 @@ export function videoDB(topic) {
    Its key travels on the board («gh»), locked with a key made from the board name: every screen of the board can use it. */
 export const MEDIA_REPO = 'abdulrahmanalhussinan/ahdaf-screen-media';
 export const MEDIA_API = `https://api.github.com/repos/${MEDIA_REPO}`;
-export const MEDIA_MAX = 95 * 1024 * 1024; // GitHub keeps files up to 100 MB
-export const mediaPath = (hs, mt) => `v/${hs}.${/webm/.test(mt || '') ? 'webm' : 'mp4'}`;
+export const MEDIA_MAX = 95 * 1024 * 1024;
+// GitHub refuses one upload much over 32 MB, so a video goes up (and comes down) in pieces of 16 MB.
+export const MEDIA_PART = 16 * 1024 * 1024;
+export const mediaParts = (sz) => Math.max(1, Math.ceil(sz / MEDIA_PART));
+export const mediaPath = (hs, mt, i) => `v/${hs}.${i}.${/webm/.test(mt || '') ? 'webm' : 'mp4'}`;
 const toB64 = (buf) => { let s = ''; const a = new Uint8Array(buf); for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); };
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 async function boardKey(topic) {
@@ -486,11 +489,52 @@ export async function mediaToken(store) {
 }
 export const ghHeaders = (tok, accept = 'application/vnd.github+json') => ({ Authorization: 'Bearer ' + tok, Accept: accept });
 // the file itself, or null if the store hasn't got it
-export async function mediaGet(tok, hs, mt) {
-  const r = await fetch(`${MEDIA_API}/contents/${mediaPath(hs, mt)}`, { headers: ghHeaders(tok, 'application/vnd.github.raw+json') });
-  if (r.status === 404) return null;
-  if (!r.ok) throw Object.assign(new Error('store ' + r.status), { status: r.status });
-  return r.blob();
+export async function mediaGet(tok, hs, mt, sz) {
+  const parts = [];
+  for (let i = 0; i < mediaParts(sz); i++) {
+    const r = await fetch(`${MEDIA_API}/contents/${mediaPath(hs, mt, i)}`, { headers: ghHeaders(tok, 'application/vnd.github.raw+json'), cache: 'no-store' });
+    if (r.status === 404) return null;
+    if (!r.ok) throw Object.assign(new Error('store ' + r.status), { status: r.status });
+    parts.push(await r.arrayBuffer());
+  }
+  return new Blob(parts, { type: mt });
+}
+// Ask a screen for a video it holds. It sends it the usual way ('hi', pieces, 'end'); the fingerprint is checked here.
+export function pullVideo(c, hs, sz, onProg) {
+  return new Promise((res) => {
+    let parts = [], got = 0, mark = 0, t, over = false, sending = false;
+    const end = (b) => { if (over) return; over = true; clearTimeout(t); c.off('data', onData); c.off('close', onClose); res(b); };
+    const wait = (ms) => { clearTimeout(t); t = setTimeout(() => end(null), ms); };
+    const say = (m) => { try { c.send(JSON.stringify(m)); } catch { end(null); } };
+    const onClose = () => end(null);
+    const onData = async (d) => {
+      wait(60e3);
+      if (typeof d !== 'string') {
+        if (!sending) return;
+        got += d.byteLength ?? d.size ?? 0;
+        if (got > sz) { say({ t: 'bad' }); return end(null); }
+        parts.push(d);
+        if (got - mark >= 1 << 20) { mark = got; say({ t: 'got', n: got }); onProg(Math.min(0.99, got / sz)); }
+        return;
+      }
+      let m;
+      try { m = JSON.parse(d); } catch { return; }
+      if (m.t === 'none') return end(null);
+      if (m.t === 'hi' && !sending) { sending = true; return say({ t: 'send' }); }
+      if (m.t === 'end' && sending) {
+        const buf = await new Blob(parts).arrayBuffer();
+        parts = [];
+        if (buf.byteLength !== sz || (await sha256hex(buf)) !== hs) { say({ t: 'bad' }); return end(null); }
+        say({ t: 'ok', play: true });
+        onProg(1);
+        end(new Blob([buf]));
+      }
+    };
+    c.on('data', onData);
+    c.on('close', onClose);
+    wait(10e3); // a screen with older code doesn't answer at all
+    say({ t: 'pull', hs });
+  });
 }
 
 /* ---------- pairing a TV with a short code ---------- */
