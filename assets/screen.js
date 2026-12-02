@@ -1,6 +1,6 @@
 import { Store, ls, esc, okTopic, now, addDays, toMin, clock, fmtT, weekday, dayMonth, fullDate, hijri, dayLabel,
   durText, countText, endMin, byTime, typeOf, typeName, pairListen, DEPS, depName, isTask, isSched, taskVisible, taskText, eomPhoto, eomText, attPhoto, attText, quoteOf, themeNow,
-  verify, attVideo, videoDB, videoPeerId, VSLOTS, sha256hex } from './common.js';
+  verify, attVideo, videoHashes, videoDB, videoPeerId, VSLOTS, sha256hex } from './common.js';
 
 const $ = (id) => document.getElementById(id);
 const stage = $('stage');
@@ -170,11 +170,12 @@ function openPage(p) {
   $(PAGES[p].back).innerHTML = (fixed ? '' : `<i class="prog" style="--secs:${ROTATE / 1000}s"></i>`) + `${ICON.back}<span>رجوع</span>`;
   if (fixed) pageInLink('att');
   PAGES[p].show();
+  if (p === 'att') showCtl();
 }
 function closePage() {
   if (!page) return;
   $(PAGES[page].el).hidden = true;
-  if (page === 'att') { pageInLink(null); stopVid(); }
+  if (page === 'att') { pageInLink(null); stopVid(); clearTimeout(ctlT); $('attPage').classList.remove('ctl'); }
   page = null;
   stage.classList.remove('page-on');
   setView(view, true);
@@ -184,7 +185,16 @@ $('eomBtn').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key 
 $('attBtn').addEventListener('click', () => openPage('att'));
 $('eomBack').addEventListener('click', closePage);
 $('attBack').addEventListener('click', closePage);
-addEventListener('keydown', (e) => { if (e.key === 'Escape') closePage(); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') closePage(); else if (page === 'att') showCtl(); });
+// over a video, «رجوع» and the sound button only come up for a few seconds after a tap (or a key on the remote)
+let ctlT;
+function showCtl() {
+  const pg = $('attPage');
+  pg.classList.add('ctl');
+  clearTimeout(ctlT);
+  ctlT = setTimeout(() => pg.classList.remove('ctl'), 4000);
+}
+$('attPage').addEventListener('pointerdown', showCtl);
 
 function showEomPage() {
   if (page !== 'eom') return;
@@ -286,25 +296,39 @@ function showAttPage() {
 }
 
 /* ---------- «المرفق» video ----------
-   The panel sends the file straight to this screen (PeerJS). It is kept here in IndexedDB, and only
-   played if its SHA-256 matches the signed «attv» item, so nobody else can put a video on the screen. */
+   The panel sends the files straight to this screen (PeerJS): up to 3 saved videos (attv-1…3), one of them
+   picked to show (attv). They are kept here in IndexedDB, and only taken if their SHA-256 matches a signed
+   item, so nobody else can put a video on the screen. Switching between them needs no new transfer. */
 let vdb = null, vid = null, vidLoading = null, vidMuted = false;
 const playable = (blob) => (blob.type === 'video/quicktime' ? new Blob([blob], { type: 'video/mp4' }) : blob);
 async function syncVideo() {
   if (!store || !vdb) return;
   const want = attVideo(store);
   const drop = () => { if (vid) { URL.revokeObjectURL(vid.url); vid = null; draw(); } };
-  if (!want) { drop(); if (store.map.get('attv')) vdb.clear(); return; }
+  videoGC();
+  if (!want) return drop();
   if ((vid && vid.hs === want.hs) || vidLoading === want.hs) return;
   vidLoading = want.hs;
-  const saved = await vdb.get();
+  const saved = await vdb.get(want.hs);
   vidLoading = null;
   if (attVideo(store)?.hs !== want.hs) return;
-  if (!saved || saved.hs !== want.hs) return; // the new one isn't here yet: keep showing the old one till it arrives
+  if (!saved) return; // not here yet: keep showing the one before till it arrives
   if (!saved.blob) return drop(); // here, but this screen can't play it
   if (vid) URL.revokeObjectURL(vid.url);
   vid = { hs: want.hs, url: URL.createObjectURL(playable(saved.blob)) };
   draw();
+  videoGC();
+}
+// drop saved videos nobody uses any more (never the one playing)
+let gcKey;
+function videoGC() {
+  const list = videoHashes(store);
+  if (!list) return;
+  if (vid) list.push(vid.hs);
+  const key = [...list].sort().join();
+  if (key === gcKey) return;
+  gcKey = key;
+  vdb.keep(list);
 }
 function sndLabel() {
   const v = $('attVid');
@@ -384,9 +408,10 @@ function takeVideo(conn) {
       try { env = JSON.parse(m.raw); it = JSON.parse(env.p); } catch { return say({ t: 'no' }); }
       if (!(await verify(env.p, env.s)) || it.x !== 'attv' || it.del) return say({ t: 'no' });
       await store.take(env); // the signed item may get here before ntfy brings it
-      if (attVideo(store)?.hs !== it.hs) return say({ t: 'old' });
-      const saved = await vdb.get();
-      if (saved && saved.hs === it.hs) { syncVideo(); return say({ t: 'have', play: !!saved.blob }); }
+      const cur = store.map.get(it.id);
+      if (!cur || cur.it.del || cur.it.hs !== it.hs) return say({ t: 'old' });
+      const saved = await vdb.get(it.hs);
+      if (saved) { syncVideo(); return say({ t: 'have', play: !!saved.blob }); }
       want = it; parts = []; got = mark = 0;
       return say({ t: 'send' });
     }

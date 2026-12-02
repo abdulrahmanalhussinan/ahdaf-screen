@@ -127,19 +127,15 @@
         <button class="link" id="attDel" type="button" hidden>شيل الصورة</button>
       </div>
     </div>
-    <div class="eom-row vrow">
-      <div class="eom-ph sq vph"><video id="attVidPrev" muted playsinline preload="metadata" hidden></video><span id="attVidNone">ما فيه فيديو</span></div>
-      <div class="eom-act">
-        <p class="help">الفيديو يشتغل على الشاشة كاملة لما أحد يضغط «المرفق»، بدال الصورة والكلام. يروح من جوالك للشاشة مباشرة، فخل الشاشة شغالة وقت ما ترسله.</p>
-        <div class="vbtns">
-          <label class="primary sm up" for="attVidFile" id="attVidUp">أضف فيديو</label>
-          <button class="ghost" id="attVidSend" type="button" hidden>أرسله للشاشة</button>
-        </div>
-        <input id="attVidFile" type="file" accept="video/*" hidden>
-        <button class="link" id="attVidDel" type="button" hidden>شيل الفيديو</button>
-      </div>
+    <div class="vlib">
+      <div class="vlib-h"><h3>الفيديوهات</h3><span>لين 3 فيديوهات</span></div>
+      <p class="help">أضف الفيديوهات هنا، واضغط على اللي تبيه يطلع على الشاشة لما أحد يضغط «المرفق». يشتغل على الشاشة كاملة بدال الصورة والكلام. الفيديو يروح من جوالك للشاشة مباشرة، فخلّ الشاشة شغالة وقت ما تضيفه، وبعدها التحويل بينهم يصير على طول.</p>
+      <div class="vtiles" id="vTiles"></div>
+      <input id="attVidFile" type="file" accept="video/*" hidden>
+      <div class="vprog" id="attVidProg" hidden><div class="vbar"><i id="attVidBar"></i></div><p id="attVidSt"></p>
+        <button class="ghost" id="attVidRetry" type="button" hidden>أرسلها للشاشة مرة ثانية</button></div>
+      <button class="link voff" id="vOff" type="button" hidden>وقّف عرض الفيديو (يرجع «المرفق» للصورة والكلام)</button>
     </div>
-    <div class="vprog" id="attVidProg" hidden><div class="vbar"><i id="attVidBar"></i></div><p id="attVidSt"></p></div>
     <div class="f eom-f"><label for="attTiIn">العنوان</label>
       <input id="attTiIn" class="in" maxlength="60" autocomplete="off" placeholder="مثلًا: مبروك للفريق"></div>
     <div class="f"><label for="attMsgIn">الكلام</label>

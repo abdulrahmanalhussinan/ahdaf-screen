@@ -130,6 +130,7 @@ const dim = (v) => v === undefined || (Number.isInteger(v) && v >= 1 && v <= 400
 // One-of-a-kind items that stay until changed (not tied to a day).
 const FIXED = new Set(['eom', 'eomc', 'eomt', 'cfg', 'att', 'attc', 'attt', 'attv']);
 export const VMAX = 200 * 1024 * 1024; // biggest video the panel sends
+export const VLIB = 3; // videos kept in «المرفق»; one of them is on the screen
 function valid(it) {
   if (!it || typeof it.id !== 'string' || it.id.length > 40 || typeof it.v !== 'number') return false;
   if (it.x === 'eom' || it.x === 'att') return it.id === it.x && (!!it.del || (typeof it.k === 'string' && it.k.length <= 24 && Number.isInteger(it.n) && it.n >= 1 && it.n <= MAXP && /^image\/(webp|jpeg|png)$/.test(it.mt) && dim(it.w) && dim(it.h)));
@@ -138,9 +139,11 @@ function valid(it) {
   if (it.x === 'quote') return it.id === 'quote' && (!!it.del || (typeof it.q === 'string' && it.q.length >= 1 && it.q.length <= 200 && S(it.by, 60)));
   if (it.x === 'eomt') return it.id === 'eomt' && (!!it.del || (S(it.nm, 40) && S(it.msg, 300) && !!(it.nm || it.msg)));
   if (it.x === 'attt') return it.id === 'attt' && (!!it.del || (S(it.ti, 60) && S(it.msg, 300) && !!(it.ti || it.msg)));
-  // «المرفق» video: only its fingerprint travels here; the file itself goes phone → TV directly
-  if (it.x === 'attv') return it.id === 'attv' && (!!it.del || (typeof it.hs === 'string' && /^[0-9a-f]{64}$/.test(it.hs)
-    && Number.isInteger(it.sz) && it.sz > 0 && it.sz <= VMAX && typeof it.mt === 'string' && /^video\/[a-z0-9.+-]{1,40}$/.test(it.mt)));
+  // «المرفق» videos: attv-1…3 are the saved ones, attv is the one on the screen. Only fingerprints travel here;
+  // the files themselves go phone → TV directly.
+  if (it.x === 'attv') return (it.id === 'attv' || /^attv-[1-3]$/.test(it.id)) && (!!it.del || (typeof it.hs === 'string' && /^[0-9a-f]{64}$/.test(it.hs)
+    && Number.isInteger(it.sz) && it.sz > 0 && it.sz <= VMAX && typeof it.mt === 'string' && /^video\/[a-z0-9.+-]{1,40}$/.test(it.mt)
+    && (it.n === undefined || (Number.isInteger(it.n) && it.n >= 1 && it.n <= VLIB))));
   if (it.x === 'cfg') return it.id === 'cfg' && THEMES.includes(it.th);
   if (it.x && !isTask(it)) return false;
   if (isTask(it)) return typeof it.dep === 'string' && it.dep.length <= 20 && S(it.dn, 40) && typeof it.ti === 'string' && S(it.ti, 200)
@@ -337,10 +340,20 @@ export function attText(store) {
   return e && !e.it.del ? e.it : null;
 }
 
-/* ---------- pairing a TV with a short code ---------- */
+// the video «المرفق» shows now (one of the saved ones), or null
 export function attVideo(store) {
   const e = store && store.map.get('attv');
   return e && !e.it.del ? e.it : null;
+}
+// the saved videos, slot 1…3: the store entry, or null for an empty slot
+export function attVideos(store) {
+  return Array.from({ length: VLIB }, (_, i) => { const e = store && store.map.get(`attv-${i + 1}`); return e && !e.it.del ? e : null; });
+}
+// fingerprints still in use (null = nothing heard about videos yet, so keep everything)
+export function videoHashes(store) {
+  const ids = ['attv', ...Array.from({ length: VLIB }, (_, i) => `attv-${i + 1}`)];
+  if (!store || !ids.some((id) => store.map.has(id))) return null;
+  return [...new Set(ids.map((id) => store.map.get(id)).filter((e) => e && !e.it.del).map((e) => e.it.hs))];
 }
 
 /* ---------- «المرفق» video: sent from the phone straight to the TV (PeerJS), kept on each side in IndexedDB ---------- */
@@ -354,7 +367,7 @@ export async function videoPeerId(topic, slot) {
   return `ahdafscr-v-${hx.slice(0, 24)}-${slot}`;
 }
 export const VCHUNK = 16 * 1024;
-// one saved video per board: { hs, mt, blob }
+// saved videos of a board, by fingerprint: { hs, mt, blob } (blob null: this screen can't play it)
 export function videoDB(topic) {
   let dbp;
   const open = () => (dbp ||= new Promise((res, rej) => {
@@ -371,12 +384,31 @@ export function videoDB(topic) {
       t.onerror = t.onabort = () => rej(t.error);
     });
   };
+  const K = (hs) => topic + '#' + hs;
   return {
-    get: () => run('readonly', (st) => st.get(topic)).catch(() => null),
-    put: (v) => run('readwrite', (st) => st.put(v, topic)),
-    clear: () => run('readwrite', (st) => st.delete(topic)).catch(() => {}),
+    async get(hs) {
+      try {
+        const v = await run('readonly', (st) => st.get(K(hs)));
+        if (v) return v;
+        const old = await run('readonly', (st) => st.get(topic)); // kept by the one-video version, under the board's name
+        return old && old.hs === hs ? old : null;
+      } catch { return null; }
+    },
+    put: (v) => run('readwrite', (st) => st.put(v, K(v.hs))),
+    // throw away this board's videos that are no longer in use
+    async keep(list) {
+      try {
+        const old = await run('readonly', (st) => st.get(topic));
+        if (old && list.includes(old.hs) && !(await run('readonly', (st) => st.getKey(K(old.hs))))) await run('readwrite', (st) => st.put(old, K(old.hs)));
+        const keys = await run('readonly', (st) => st.getAllKeys());
+        const gone = keys.filter((k) => k === topic || (typeof k === 'string' && k.startsWith(topic + '#') && !list.includes(k.slice(topic.length + 1))));
+        if (gone.length) await run('readwrite', (st) => { gone.forEach((k) => st.delete(k)); });
+      } catch {}
+    },
   };
 }
+
+/* ---------- pairing a TV with a short code ---------- */
 
 export async function pairSend(code, topic, sign) {
   const p = JSON.stringify({ t: topic, c: code, v: Date.now() });
